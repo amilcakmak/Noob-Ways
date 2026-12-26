@@ -396,6 +396,7 @@ export interface InventoryState {
   runes: RuneItem[];
   overflowQueue: EquipmentItem[];
   autoSellRarities: Record<Rarity, boolean>;
+  pendingLoot?: EquipmentItem[];
 }
 
 export interface PvPState {

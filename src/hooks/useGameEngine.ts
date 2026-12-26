@@ -56,7 +56,7 @@ import {
   rollHeroBox,
 } from '../heroes/heroSystem';
 import {
-  addItemsWithOverflowAndAutoSell,
+  routeLoot,
   getEquippedItemIds,
   getNextInventoryUpgrade,
   grantLevel5CapacityIfEligible,
@@ -385,6 +385,8 @@ export function useGameEngine() {
         return;
       }
 
+      if ((s.inventory.pendingLoot?.length ?? 0) > 0) return;
+
       // Advance normal dungeon combat simulation
       const c = {...combatRef.current, units: combatRef.current.units.map((u) => ({...u, stats: {...u.stats}, statuses: [...u.statuses], cooldowns: {...u.cooldowns}}))};
       c.phaseTimer -= dt;
@@ -430,32 +432,16 @@ export function useGameEngine() {
                 pLvl += 1;
               }
               let inv = grantLevel5CapacityIfEligible(prev.inventory, pLvl);
-              const lootRes = addItemsWithOverflowAndAutoSell(inv, heroes, rewards.items);
-              inv = lootRes.inventory;
+              const lootRes = routeLoot({...prev, heroes, inventory: inv, economy: econ}, rewards.items);
+              inv = lootRes.save.inventory;
+              Object.assign(heroes, lootRes.save.heroes);
               if (lootRes.autoSoldGold > 0) {
                 econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, 'auto_sell');
                 autoSoldMsg = ` (+${lootRes.autoSoldGold} auto-sell)`;
               }
               rewards.autoSoldCount = lootRes.autoSoldCount;
               rewards.autoSoldGold = lootRes.autoSoldGold;
-              rewards.overflowItems = lootRes.overflowed;
-
-              // Free auto-equip if enabled in settings
-              if (prev.settings.autoEquipFree) {
-                for (const hid of partyIds) {
-                  const others = new Set<string>();
-                  for (const [oid, oh] of Object.entries(heroes)) {
-                    if (oid === hid) continue;
-                    for (const eid of Object.values(oh.equipment)) {
-                      if (eid) others.add(eid);
-                    }
-                  }
-                  heroes[hid] = {
-                    ...heroes[hid],
-                    equipment: findBestAutoEquipForHero(heroes[hid], inv.items, others),
-                  };
-                }
-              }
+              rewards.overflowItems = [];
 
               // Quest counters
               const bossKill = c.bossEncounter ? 1 : 0;
@@ -898,6 +884,28 @@ export function useGameEngine() {
   }, [updateSave]);
 
   // Equipment & Inventory
+  const resolveLoot = useCallback((itemId: string, action: 'equip' | 'sell' | 'keep', heroId?: HeroId) => {
+    updateSave(prev => {
+      const item = prev.inventory.pendingLoot?.find(i => i.id === itemId);
+      if (!item) return prev;
+      const pendingLoot = (prev.inventory.pendingLoot ?? []).filter(i => i.id !== itemId);
+      let inventory = {...prev.inventory, pendingLoot};
+      if (action === 'sell') return {...prev, inventory, economy: addCurrency(prev.economy, 'gold', item.sellValue, 'loot_sell')};
+      if (action === 'equip') {
+        if (!heroId || !prev.heroes[heroId]?.unlocked || !prev.party.includes(heroId)) return prev;
+        inventory = {...inventory, items: [...inventory.items, item]};
+        const hero = prev.heroes[heroId];
+        return {...prev, inventory, heroes: {...prev.heroes, [heroId]: {...hero, equipment: {...hero.equipment, [item.slot]: item.id}}}};
+      }
+      const equipped = getEquippedItemIds(prev.heroes);
+      const count = inventory.items.filter(i => !equipped.has(i.id)).length;
+      inventory = count < inventory.capacity
+        ? {...inventory, items: [...inventory.items, item]}
+        : {...inventory, overflowQueue: [...inventory.overflowQueue, item]};
+      return {...prev, inventory};
+    });
+  }, [updateSave]);
+
   const equipItem = useCallback((heroId: HeroId, itemId: string) => {
     updateSave((prev) => {
       const item = prev.inventory.items.find((i) => i.id === itemId);
@@ -1143,13 +1151,13 @@ export function useGameEngine() {
       for (const hid of partyIds) {
         heroes[hid] = {...heroes[hid], xp: heroes[hid].xp + xpEach};
       }
-      const lootRes = addItemsWithOverflowAndAutoSell(prev.inventory, heroes, p.items);
+      const lootRes = routeLoot({...prev, heroes}, p.items);
       if (lootRes.autoSoldGold > 0) econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, 'offline_autosell');
       return {
         ...prev,
         economy: econ,
-        heroes,
-        inventory: lootRes.inventory,
+        heroes: lootRes.save.heroes,
+        inventory: lootRes.save.inventory,
         offline: {...prev.offline, lastClaimedAt: Date.now(), pending: null},
       };
     });
@@ -1855,6 +1863,7 @@ export function useGameEngine() {
     resetSkillTree,
     selectOrUnlockPet,
     upgradePet,
+    resolveLoot,
     equipItem,
     unequipItem,
     autoEquipHero,

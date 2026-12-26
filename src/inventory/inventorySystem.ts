@@ -82,7 +82,7 @@ export function addItemsWithOverflowAndAutoSell(
   }
 
   return {
-    inventory: {...inv, items, overflowQueue: overflowQueue.slice(0, 40)},
+    inventory: {...inv, items, overflowQueue},
     added,
     autoSoldCount,
     autoSoldGold,
@@ -130,4 +130,35 @@ export function filterAndSortInventory(
     }
     return getHeroEquipmentScore(b) - getHeroEquipmentScore(a);
   });
+}
+
+/** Resolve new loot before applying automatic sale filters. */
+export function routeLoot(save: import('../core/types').GameSaveData, incoming: EquipmentItem[]) {
+  const seen = new Set([...save.inventory.items, ...save.inventory.overflowQueue, ...(save.inventory.pendingLoot ?? [])].map(i => i.id));
+  const fresh = incoming.filter(i => { if (seen.has(i.id)) return false; seen.add(i.id); return true; });
+  if (!save.settings.autoEquipFree) {
+    return {save: {...save, inventory: {...save.inventory, pendingLoot: [...(save.inventory.pendingLoot ?? []), ...fresh]}}, autoSoldGold: 0, autoSoldCount: 0};
+  }
+  const heroes = {...save.heroes};
+  const pool = [...save.inventory.items, ...fresh];
+  for (const hid of save.party) {
+    if (!heroes[hid]?.unlocked) continue;
+    const occupied = getEquippedItemIds(heroes);
+    const equipment = {...heroes[hid].equipment};
+    for (const item of fresh) {
+      if (occupied.has(item.id)) continue;
+      const current = pool.find(i => i.id === equipment[item.slot]);
+      if (!current || getHeroEquipmentScore(item) > getHeroEquipmentScore(current)) {
+        if (equipment[item.slot]) occupied.delete(equipment[item.slot]!);
+        equipment[item.slot] = item.id;
+        occupied.add(item.id);
+      }
+    }
+    heroes[hid] = {...heroes[hid], equipment};
+  }
+  const equipped = getEquippedItemIds(heroes);
+  const worn = fresh.filter(i => equipped.has(i.id));
+  const remaining = fresh.filter(i => !equipped.has(i.id));
+  const result = addItemsWithOverflowAndAutoSell({...save.inventory, items: [...save.inventory.items, ...worn]}, heroes, remaining);
+  return {save: {...save, heroes, inventory: result.inventory}, autoSoldGold: result.autoSoldGold, autoSoldCount: result.autoSoldCount};
 }

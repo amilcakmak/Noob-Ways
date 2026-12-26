@@ -4,6 +4,7 @@ import type {HeroId, QuestCategory} from '../core/types';
 import {useGameEngine} from '../hooks/useGameEngine';
 import {t} from '../localization';
 import {getClaimableQuestCount} from '../progression/questSystem';
+import {LootReview} from './components/LootReview';
 import {DungeonViewport} from './components/DungeonViewport';
 import {Modal} from './components/Modal';
 import {OfflineIndicator} from './components/PWAControls';
@@ -269,6 +270,8 @@ export const AppShell: React.FC = () => {
             );
           })}
         </nav>
+
+        {!engine.pvpAdventure && !engine.pvpChestModal && !save.offline.pending && <LootReview engine={engine} />}
 
         {/* Offline Rewards Modal */}
         <OfflineRewardModal engine={engine} />

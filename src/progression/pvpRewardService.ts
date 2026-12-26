@@ -4,7 +4,7 @@ import {SeededRng} from '../core/rng';
 import type {GameSaveData, PvPRewardCard, Rarity} from '../core/types';
 import {addCurrency} from '../economy/economy';
 import {generateEquipment} from '../equipment/equipmentSystem';
-import {addItemsWithOverflowAndAutoSell} from '../inventory/inventorySystem';
+import {routeLoot} from '../inventory/inventorySystem';
 import {advancePvPOnVictory, markPvPChestOpened} from './pvpSystem';
 
 export const PVP_MAX_REWARD_CARDS = 3;
@@ -149,6 +149,7 @@ export function claimPvPAdventureRewardsOnce(
 
   let econ = save.economy;
   let inv = save.inventory;
+  let heroes = save.heroes;
   let autoSoldGold = 0;
 
   for (const card of cards.slice(0, PVP_MAX_REWARD_CARDS)) {
@@ -163,8 +164,9 @@ export function claimPvPAdventureRewardsOnce(
     } else if (card.kind === 'heroShards' && card.amount > 0) {
       econ = addCurrency(econ, 'heroShards', card.amount, `pvp_run_${runId}`);
     } else if (card.kind === 'equipment' && card.item) {
-      const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
-      inv = lootRes.inventory;
+      const lootRes = routeLoot({...save, inventory: inv, heroes}, [card.item]);
+      inv = lootRes.save.inventory;
+      heroes = lootRes.save.heroes;
       if (lootRes.autoSoldGold > 0) {
         autoSoldGold += lootRes.autoSoldGold;
         econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_autosell_${runId}`);
@@ -180,6 +182,7 @@ export function claimPvPAdventureRewardsOnce(
     ...save,
     economy: econ,
     inventory: inv,
+    heroes,
     pvp: nextPvp,
     quests: {
       ...save.quests,
@@ -219,6 +222,7 @@ export function claimPvPMilestoneChestOnce(
 
   let econ = save.economy;
   let inv = save.inventory;
+  let heroes = save.heroes;
   let autoSoldGold = 0;
 
   for (const card of cards.slice(0, PVP_MAX_REWARD_CARDS)) {
@@ -233,8 +237,9 @@ export function claimPvPMilestoneChestOnce(
     } else if (card.kind === 'heroShards' && card.amount > 0) {
       econ = addCurrency(econ, 'heroShards', card.amount, `pvp_chest_${runId}`);
     } else if (card.kind === 'equipment' && card.item) {
-      const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
-      inv = lootRes.inventory;
+      const lootRes = routeLoot({...save, inventory: inv, heroes}, [card.item]);
+      inv = lootRes.save.inventory;
+      heroes = lootRes.save.heroes;
       if (lootRes.autoSoldGold > 0) {
         autoSoldGold += lootRes.autoSoldGold;
         econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_chest_autosell_${runId}`);
@@ -247,6 +252,7 @@ export function claimPvPMilestoneChestOnce(
       ...save,
       economy: econ,
       inventory: inv,
+      heroes,
       pvp: nextPvp,
     },
     alreadyClaimed: false,
