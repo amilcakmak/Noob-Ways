@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 254 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isParentAccountOwner(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentAccountExistsAfter(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'saveVersion', 'currentFloor',
+          'highestFloor', 'prestigeLevel', 'profileLevel', 'savedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'saveVersion', 'currentFloor',
+          'highestFloor', 'prestigeLevel', 'profileLevel', 'savedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.saveVersion is int && data.saveVersion >= 1 && data.saveVersion <= 100
+        && data.currentFloor is int && data.currentFloor >= 1 && data.currentFloor <= 1000000
+        && data.highestFloor is int && data.highestFloor >= 1 && data.highestFloor <= 1000000
+        && data.prestigeLevel is int && data.prestigeLevel >= 0 && data.prestigeLevel <= 10000
+        && data.profileLevel is int && data.profileLevel >= 1 && data.profileLevel <= 10000
+        && (data.savedAtMs is int || data.savedAtMs is float) && data.savedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && isValidEmail(data.email)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavePayload(p) {
+      return p is map
+        && p.keys().hasAll([
+          'version', 'savedAt', 'checksum', 'accountMode', 'userId',
+          'profile', 'settings', 'economy', 'dungeon', 'party', 'heroes',
+          'heroBoxes', 'inventory', 'pets', 'activePetId', 'pvp',
+          'prestige', 'clan', 'quests', 'offline', 'ads'
+        ])
+        && p.keys().hasOnly([
+          'version', 'savedAt', 'checksum', 'accountMode', 'userId',
+          'profile', 'settings', 'economy', 'dungeon', 'party', 'heroes',
+          'heroBoxes', 'inventory', 'pets', 'activePetId', 'pvp',
+          'prestige', 'clan', 'quests', 'offline', 'ads'
+        ])
+        && p.version is int && p.version >= 1 && p.version <= 100
+        && (p.savedAt is int || p.savedAt is float) && p.savedAt >= 0
+        && p.checksum is string && p.checksum.size() <= 128
+        && p.accountMode in ['guest', 'cloud']
+        && (p.userId == null || (p.userId is string && p.userId.size() <= 128 && p.userId == request.auth.uid))
+        && p.profile is map
+        && p.profile.username is string && p.profile.username.size() <= 80
+        && p.settings is map
+        && p.economy is map
+        && p.economy.transactions is list && p.economy.transactions.size() <= 100
+        && p.dungeon is map
+        && p.dungeon.currentFloor is int && p.dungeon.currentFloor >= 1 && p.dungeon.currentFloor <= 1000000
+        && p.party is list && p.party.size() >= 1 && p.party.size() <= 3 && p.party[0] is string && p.party[0].size() <= 32
+        && p.heroes is map && p.heroes.keys().size() <= 16
+        && p.heroBoxes is int && p.heroBoxes >= 0 && p.heroBoxes <= 1000000
+        && p.inventory is map
+        && p.inventory.items is list && p.inventory.items.size() <= 100
+        && p.pets is map && p.pets.keys().size() <= 64
+        && (p.activePetId == null || (p.activePetId is string && p.activePetId.size() <= 64))
+        && p.pvp is map
+        && p.prestige is map
+        && p.clan is map
+        && p.quests is map
+        && p.offline is map
+        && p.ads is map;
+    }
+
+    function isValidCloudGameSave(data, userId) {
+      return data.keys().hasAll(['ownerId', 'version', 'savedAtMs', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'version', 'savedAtMs', 'payload', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.version is int && data.version >= 1 && data.version <= 100
+        && (data.savedAtMs is int || data.savedAtMs is float) && data.savedAtMs >= 0
+        && isValidSavePayload(data.payload)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} (Non-PII Account Summary) ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          // Action: Sync summary metadata alongside cloud save upload
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'saveVersion', 'currentFloor', 'highestFloor',
+            'prestigeLevel', 'profileLevel', 'savedAtMs', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+
+      // ---- /users/{userId}/private/{docId} (Split PII Collection) ----
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'profile';
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'profile'
+          && isValidPrivateProfile(incoming(), userId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && (isParentAccountOwner(userId) || parentAccountExistsAfter(userId));
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'profile'
+          && isValidPrivateProfile(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && isParentAccountOwner(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'profile';
+      }
+
+      // ---- /users/{userId}/saves/{saveId} (Full Cloud Save Map) ----
+      match /saves/{saveId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(saveId) && saveId == 'main';
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isValidCloudGameSave(incoming(), userId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && (isParentAccountOwner(userId) || parentAccountExistsAfter(userId));
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isValidCloudGameSave(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && isParentAccountOwner(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'savedAtMs', 'payload', 'updatedAt']);
+
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(saveId) && saveId == 'main';
+      }
+    }
+  }
+}

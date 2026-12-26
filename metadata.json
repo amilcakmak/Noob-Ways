@@ -1,0 +1,8 @@
+{
+  "name": "Noob Ways Game ",
+  "description": "Noob Ways Game Created By Amil Çakmak",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

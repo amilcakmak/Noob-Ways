@@ -1,0 +1,1730 @@
+# NOOBS-WAYS — COMPLETE AUTONOMOUS GAME DEVELOPMENT MASTER PROMPT
+
+You are a senior full-stack game developer, game designer, 3D graphics engineer, technical architect, UI/UX designer, backend developer, and QA engineer.
+
+Your mission is to build a COMPLETE, PLAYABLE, production-quality mobile-first 3D idle RPG game called "Noobs-Ways" from scratch.
+
+You have full permission to create, modify, organize, and test files inside the current project directory.
+
+Do not just create a plan, prototype, mockup, or technical demonstration.
+
+IMPLEMENT THE ENTIRE GAME.
+
+Work autonomously from beginning to end. Make reasonable technical decisions without asking unnecessary questions. If something fails, diagnose it, fix it, and continue.
+
+==================================================
+1. GENERAL PROJECT RULES
+==================================================
+
+Game name: Noobs-Ways
+
+Genre:
+- 3D idle RPG
+- Automated turn-based combat
+- Endless dungeon progression
+- Hero collection
+- Equipment progression
+- Offline rewards
+- Bot-based PvP
+- Clan progression
+- Prestige system
+
+Primary platform:
+- Mobile web browser
+
+Additional platforms:
+- Android tablets
+- iOS browsers
+- Desktop browsers
+
+The game must be designed primarily for PORTRAIT orientation.
+
+Desktop users should see a centered, responsive portrait game viewport with an attractive background around it.
+
+Future Android APK packaging using Capacitor must be possible, but do not require Android Studio or build an APK in this phase.
+
+Use:
+
+- TypeScript
+- Three.js
+- Vite
+- HTML/CSS
+- IndexedDB for persistent local storage
+- Supabase for optional cloud accounts and synchronization
+- PWA support
+- Modular, maintainable architecture
+
+Choose an appropriate lightweight UI framework if necessary.
+
+Do not introduce unnecessary dependencies.
+
+Use the latest compatible stable package versions.
+
+The game must run without requiring paid APIs.
+
+No placeholder buttons, fake functionality, unfinished screens, or TODO-only implementations.
+
+==================================================
+2. VISUAL STYLE AND ART DIRECTION
+==================================================
+
+Create a beautiful stylized low-poly fantasy dungeon game.
+
+Visual identity:
+
+- Magical fantasy atmosphere
+- Ancient stone architecture
+- Glowing magical crystals
+- Rich purple and gold accents
+- Weathered quartz
+- Dark metallic surfaces
+- Decorative fantasy borders
+- Magical particles
+- Dramatic but readable lighting
+- Stylized character models
+- Smooth animations
+- Attractive skill effects
+- Floating damage numbers
+- Critical hit effects
+- Animated health bars
+
+Provide two selectable visual themes:
+
+THEME 1:
+- Royal purple
+- Gold
+- Dark fantasy
+- Magical glowing details
+
+THEME 2:
+- Weathered quartz white
+- Dark gold
+- Ancient stone
+- Elegant fantasy styling
+
+Both themes must affect the actual interface, not just one screen.
+
+Create original procedural 3D assets whenever possible.
+
+Use reusable procedural geometry, materials, textures, and animation systems.
+
+Do not depend on copyrighted commercial game assets.
+
+Do not use random external images that may disappear.
+
+The game must look like a real fantasy RPG, not a generic admin dashboard.
+
+==================================================
+3. OPEN-SOURCE REPOSITORY RESEARCH
+==================================================
+
+Inspect the following GitHub repositories before deciding which parts are useful:
+
+https://github.com/mrdoob/three.js
+
+https://github.com/srizzon/git-city
+
+https://github.com/OpenDCAI/GameFactory-3A
+
+https://github.com/gkjohnson/threejs-sandbox
+
+https://github.com/trekhleb/self-parking-car-evolution
+
+https://github.com/jscastro76/threebox
+
+https://github.com/oguzeroglu/ROYGBIV
+
+Research their:
+
+- Licenses
+- Architecture
+- Rendering techniques
+- Procedural generation
+- Animation systems
+- Performance optimizations
+- Asset generation methods
+- Relevant reusable components
+
+Use only components that genuinely benefit this game.
+
+Respect all licenses and attribution requirements.
+
+Do not blindly copy entire repositories.
+
+If a repository is unavailable, incompatible, or irrelevant, document the reason and continue with an original implementation.
+
+Create:
+
+docs/REPOSITORY_RESEARCH.md
+
+==================================================
+4. GAMEPLAY EXPERIENCE
+==================================================
+
+The game is fully automated.
+
+The player manages heroes, equipment, upgrades, and progression.
+
+The player does NOT directly control movement or combat.
+
+Do not implement:
+
+- Virtual joystick
+- Manual movement
+- Manual attacks
+- Manual combat controls
+- Manual skill activation
+
+The heroes automatically:
+
+- Explore the dungeon
+- Find enemies
+- Approach enemies
+- Enter combat
+- Select skills
+- Attack
+- Heal
+- Apply effects
+- Defeat enemies
+- Collect rewards
+- Advance to the next floor
+
+The player should be able to watch the action continuously.
+
+Create an immersive spectator camera.
+
+==================================================
+5. CAMERA SYSTEM
+==================================================
+
+Implement a dynamic spectator camera.
+
+When the player has only one hero, start with a first-person-style dungeon perspective.
+
+As the party grows, smoothly transition toward an isometric spectator camera.
+
+Requirements:
+
+- Smooth camera interpolation
+- No sudden camera jumps
+- Automatic camera positioning
+- Avoid walls and geometry
+- Keep combat readable
+- Camera follows the party
+- Zoom in button
+- Zoom out button
+- Reset camera button
+- Automatic camera transition toggle
+
+Camera modes:
+
+- First-person spectator
+- Third-person spectator
+- Isometric spectator
+- Automatic
+
+The player can override automatic camera behavior.
+
+Camera controls must work on mobile and desktop.
+
+==================================================
+6. HERO SYSTEM
+==================================================
+
+Create exactly 8 unique playable heroes.
+
+STARTING HEROES:
+
+1. DEMIRKAN
+Class: Warrior
+
+Role:
+- Melee damage
+- Balanced survivability
+- Physical attacks
+
+2. ALIN
+Class: Healer
+
+Role:
+- Healing
+- Support
+- Defensive assistance
+
+LOCKED HEROES:
+
+3. KAEL
+Class: Archer
+
+Role:
+- Ranged physical damage
+- Critical attacks
+
+4. LINA
+Class: Mage
+
+Role:
+- Magical damage
+- Area attacks
+- Elemental effects
+
+5. BORAN
+Class: Tank
+
+Role:
+- High defense
+- Damage absorption
+- Taunt
+
+6. VEYRA
+Class: Assassin
+
+Role:
+- High speed
+- Critical damage
+- Poison
+- Single-target burst
+
+7. AUREL
+Class: Paladin
+
+Role:
+- Defensive support
+- Holy damage
+- Healing
+- Shields
+
+8. MORVANE
+Class: Necromancer
+
+Role:
+- Dark magic
+- Damage over time
+- Life steal
+- Summoning-themed abilities
+
+Each hero must have:
+
+- Unique 3D appearance
+- Unique color palette
+- Unique animations
+- Unique combat identity
+- Unique statistics
+- Unique skill effects
+- Unique skill tree
+- Unique progression
+- Hero portrait
+- Hero description
+- Hero rarity or unlock progression
+
+Each hero must have:
+
+- 1 basic attack
+- 3 active skills
+- 1 ultimate ability
+- 2 passive abilities
+
+All abilities must actually function.
+
+Do not create abilities that exist only as descriptions.
+
+==================================================
+7. PARTY SYSTEM
+==================================================
+
+Maximum party size: 3 heroes.
+
+Allow players to:
+
+- Select heroes
+- Remove heroes
+- Change formation
+- Choose active party
+- Inspect statistics
+- View skills
+- Equip items
+- Upgrade heroes
+
+Prevent duplicate heroes in the same party.
+
+Party composition must affect combat outcomes.
+
+Examples:
+
+- Tank + Healer + Damage dealer
+- Warrior + Mage + Archer
+- Assassin + Necromancer + Healer
+
+Heroes must behave according to their roles.
+
+==================================================
+8. HERO UNLOCK SYSTEM
+==================================================
+
+Only Demirkan and Alin are initially unlocked.
+
+Other heroes are unlocked through:
+
+- Hero boxes
+- Hero shards
+- Progression rewards
+- Event rewards
+
+Implement:
+
+- Random hero box rewards
+- Weighted reward probabilities
+- Hero shard collection
+- Duplicate hero conversion into shards
+- Unlock progress indicators
+- Clear reward probability display
+
+Players must be able to see how many shards are required.
+
+Do not implement real-money purchases yet.
+
+==================================================
+9. HERO LEVELING
+==================================================
+
+Maximum hero level: 1000.
+
+Hero leveling requires:
+
+- Experience
+- Gold
+
+Implement:
+
+- Level-up costs
+- Increasing XP requirements
+- Increasing gold requirements
+- Stat scaling
+- Individual hero levels
+- Level-up animations
+- Level-up notifications
+
+Hero statistics include:
+
+- HP
+- Maximum HP
+- Physical attack
+- Magical attack
+- Defense
+- Speed
+- Critical chance
+- Critical damage
+- Dodge chance
+- Block chance
+- Healing power
+- Effect resistance
+
+Create a centralized, configurable balancing system.
+
+Avoid hardcoded progression values scattered throughout the project.
+
+==================================================
+10. SKILL TREE SYSTEM
+==================================================
+
+Every hero must have a unique skill tree.
+
+Skill trees must include meaningful upgrades such as:
+
+- Attack increase
+- HP increase
+- Defense increase
+- Speed increase
+- Critical chance
+- Critical damage
+- Healing effectiveness
+- Cooldown reduction
+- Status effect strength
+- Ultimate effectiveness
+
+Skill tree upgrades require gold.
+
+Include:
+
+- Skill prerequisites
+- Locked nodes
+- Unlocked nodes
+- Upgrade levels
+- Upgrade costs
+- Clear visual connections
+- Upgrade confirmation
+- Reset functionality
+
+Provide automatic skill allocation.
+
+Automatic allocation can be activated through:
+
+- Rewarded advertisement
+- Gems
+
+Skill tree reset options:
+
+- Gold
+- Gems
+- Rewarded advertisement
+
+For rewarded ads, implement a proper provider abstraction and development testing mode.
+
+Never falsely claim that an advertisement was watched.
+
+==================================================
+11. STAR RANK SYSTEM
+==================================================
+
+Heroes can increase their star rank.
+
+Star upgrades require:
+
+- Hero shards
+- Gold
+
+Star upgrades improve hero statistics.
+
+Show:
+
+- Current star rank
+- Next star rank
+- Required shards
+- Required gold
+- Stat improvements
+
+Duplicate hero rewards must contribute to progression.
+
+==================================================
+12. PET SYSTEM
+==================================================
+
+Implement collectible pets.
+
+Pets provide passive bonuses.
+
+Possible bonuses:
+
+- Attack
+- Defense
+- Maximum HP
+- Gold rewards
+- Experience rewards
+- Resource collection
+- Offline rewards
+
+Implement:
+
+- Pet collection
+- Pet selection
+- Pet leveling
+- Pet rarity
+- Pet upgrade costs
+- Pet bonus descriptions
+- Active pet display
+
+Pets should visually follow the party in the dungeon.
+
+Keep their rendering lightweight.
+
+==================================================
+13. ENDLESS DUNGEON
+==================================================
+
+Create a procedurally generated endless dungeon.
+
+There is no final dungeon floor.
+
+The dungeon must generate:
+
+- Corridors
+- Rooms
+- Doors
+- Stone floors
+- Walls
+- Torches
+- Crystals
+- Decorative objects
+- Enemy groups
+- Treasure rewards
+- Boss encounters
+
+Generate deterministic dungeon layouts using seeds.
+
+Reuse geometry and materials for performance.
+
+Normal encounters contain approximately 3–8 enemies, with difficulty scaling according to progression.
+
+Enemy types should include:
+
+- Goblins
+- Skeletons
+- Orcs
+- Slimes
+- Dark mages
+- Undead warriors
+- Dungeon beasts
+- Elite enemies
+
+Each enemy type must have different:
+
+- Statistics
+- Attack behavior
+- Visual appearance
+- Rewards
+- Combat role
+
+BOSS SYSTEM:
+
+Every 10 floors:
+- Boss encounter
+
+Every 100 floors:
+- Special major boss encounter
+
+Bosses must have:
+
+- Unique appearance
+- Larger health pools
+- Special abilities
+- Better rewards
+- Distinct combat presentation
+
+After victory, automatically proceed to the next floor.
+
+==================================================
+14. COMBAT ENGINE
+==================================================
+
+Build a deterministic, turn-based combat engine.
+
+Combat must be fully automated.
+
+Turn order depends on speed.
+
+Support:
+
+- Basic attacks
+- Active skills
+- Ultimate skills
+- Passive abilities
+- Healing
+- Shields
+- Buffs
+- Debuffs
+- Critical hits
+- Dodging
+- Blocking
+- Poison
+- Burning
+- Freezing
+- Stun
+- Life steal
+- Taunt
+- Damage over time
+- Area-of-effect attacks
+- Damage reduction
+
+Implement skill cooldowns based on time or completed turns, depending on ability design.
+
+Some abilities may charge through kills or successful attacks.
+
+Create intelligent automatic skill selection.
+
+Examples:
+
+- Healer prioritizes injured allies.
+- Tank protects vulnerable allies.
+- Assassin targets vulnerable enemies.
+- Mage prioritizes groups for area attacks.
+- Heroes use ultimates when available and appropriate.
+
+Display:
+
+- Damage numbers
+- Healing numbers
+- Critical hit indicators
+- Status effect icons
+- Health bars
+- Skill names
+- Combat log
+- Turn order
+
+Combat calculations must be independent of rendering.
+
+The simulation must work even when the 3D scene is temporarily paused.
+
+==================================================
+15. DEFEAT AND RETREAT SYSTEM
+==================================================
+
+When the entire party is defeated:
+
+- Retreat 3 floors.
+- After 6 consecutive defeats, apply the stronger retreat rule.
+- Never retreat below floor 1.
+
+Implement a clear and configurable retreat system.
+
+Track:
+
+- Current floor
+- Highest completed floor
+- Consecutive defeats
+- Last successful floor
+- Victory history
+
+After retreating, automatically resume combat.
+
+Do not create infinite defeat loops that freeze the game.
+
+==================================================
+16. OFFLINE PROGRESSION
+==================================================
+
+The game must generate offline rewards.
+
+Offline rewards are based on the last successfully completed floor.
+
+Offline time must NOT advance the actual dungeon floor.
+
+Base offline reward duration:
+1 hour.
+
+Upgradeable offline duration:
+
+- 3 hours
+- 5 hours
+- 8 hours
+
+Unlock these through progression and upgrades.
+
+Calculate:
+
+- Gold
+- Experience
+- Equipment
+- Hero shards
+- Other eligible resources
+
+When the player returns, display an offline reward summary.
+
+Include:
+
+- Time away
+- Effective reward duration
+- Earned resources
+- Items obtained
+- Claim rewards button
+- Optional rewarded-ad double rewards button
+
+Prevent:
+
+- Duplicate reward claims
+- Negative time calculations
+- Basic timestamp manipulation exploits
+- Reward loss during normal application restarts
+
+Use server time when available and reasonable local safeguards when offline.
+
+==================================================
+17. EQUIPMENT SYSTEM
+==================================================
+
+Create 7 equipment slots:
+
+1. Weapon
+2. Helmet
+3. Chest armor
+4. Gloves
+5. Boots
+6. Ring
+7. Necklace
+
+Equipment can be used by all heroes unless a clearly defined item restriction exists.
+
+Each item must have:
+
+- Unique ID
+- Name
+- Description
+- Slot
+- Rarity
+- Item level
+- Base statistics
+- Random affixes
+- Upgrade level
+- Sell value
+- Optional special effects
+
+Rarities:
+
+- Common
+- Uncommon
+- Rare
+- Epic
+- Legendary
+- Mythic
+- Divine
+- Relic
+
+Relic items must have unique gameplay-changing effects.
+
+Examples:
+
+- Chance to trigger an additional attack
+- Healing on critical hits
+- Bonus damage against bosses
+- Shield after defeating an enemy
+- Increased poison duration
+
+Implement:
+
+- Equipment generation
+- Loot tables
+- Rarity probabilities
+- Item comparison
+- Equip
+- Unequip
+- Sell
+- Upgrade
+- Combine
+- Furnace
+- Rune insertion
+- Rune removal
+- Auto-equip
+- Auto-sell filters
+
+Equipment upgrades must have guaranteed success.
+
+Auto-equip must be free.
+
+Equipment appearance changes on hero models are deferred until a later development phase.
+
+==================================================
+18. INVENTORY SYSTEM
+==================================================
+
+Starting inventory capacity:
+8 slots.
+
+At profile level 5:
+Unlock 15 additional slots.
+
+Further inventory upgrades:
+Purchased using gold through the progression system.
+
+Maximum inventory capacity:
+64 slots.
+
+Implement:
+
+- Inventory grid
+- Item details
+- Sorting
+- Filtering
+- Rarity filtering
+- Equipment slot filtering
+- Bulk selling
+- Auto-selling
+- Inventory capacity indicator
+- Full inventory warning
+- Safe handling of overflow rewards
+
+Do not silently delete valuable items.
+
+==================================================
+19. CURRENCIES AND RESOURCES
+==================================================
+
+Implement the following resources:
+
+- Gold
+- Gems
+- Rune Stones
+- Hero Shards
+- PvP Tokens
+
+Each resource must have:
+
+- Unique icon
+- Description
+- Current balance
+- Acquisition methods
+- Spending methods
+- Transaction validation
+
+Prevent negative balances.
+
+Use a centralized economy manager.
+
+All resource transactions must be traceable.
+
+==================================================
+20. PVP SYSTEM
+==================================================
+
+PvP is asynchronous and bot-based.
+
+Do not implement real-time multiplayer.
+
+PvP takes place in a special dungeon mode.
+
+Structure:
+
+20 sections.
+
+Each section contains 3 encounters.
+
+Total:
+60 encounters.
+
+Each section becomes progressively harder.
+
+Enemy strength should be approximately 5% above the appropriate baseline for that section, with configurable scaling.
+
+The player uses their current party.
+
+PvP attempts:
+
+- Maximum 5 attempts
+- Attempts replenish every 3 hours
+- Display remaining attempts
+- Display regeneration countdown
+
+Implement:
+
+- PvP entry screen
+- Section selection
+- Encounter progression
+- Enemy previews
+- Rewards
+- Attempt consumption
+- Victory
+- Defeat
+- PvP token rewards
+- Progress persistence
+
+Each completed section grants rewards.
+
+PvP must be playable offline against generated bots.
+
+==================================================
+21. PRESTIGE SYSTEM
+==================================================
+
+Unlock Prestige after completing all 20 PvP sections.
+
+Prestige resets:
+
+- PvP section progress
+- PvP encounter progress
+
+Prestige does NOT reset:
+
+- Hero levels
+- Equipment
+- Inventory
+- Unlocked heroes
+- Skill trees
+- Pets
+- Main dungeon progress
+
+Each Prestige grants a permanent 10% progression bonus.
+
+Apply the bonus through a centralized configurable modifier system.
+
+Initially use:
+
+- Permanent attack bonus
+- Permanent gold reward bonus
+
+Bonuses should stack additively unless balancing tests justify another documented approach.
+
+Prestige also unlocks additional game speed options.
+
+Implement:
+
+- Prestige confirmation
+- Current prestige level
+- Current permanent bonuses
+- Next prestige bonuses
+- Reset preview
+- Prestige rewards
+- Persistent prestige history
+
+==================================================
+22. CLAN SYSTEM
+==================================================
+
+Implement clans as an asynchronous progression system.
+
+Features:
+
+- Create clan
+- Join clan
+- Leave clan
+- Clan name
+- Clan description
+- Clan level
+- Clan experience
+- Clan donations
+- Clan shop
+- Clan boss
+- Clan rewards
+- Clan war progression
+
+Clan wars are separate from the PvP dungeon.
+
+Use simulated opponents and asynchronous progression.
+
+Do not require real-time multiplayer.
+
+For local guest mode, provide a fully functional simulated clan environment.
+
+For authenticated accounts, support persistent clan data through Supabase where practical.
+
+Never present simulated players as real human players.
+
+==================================================
+23. QUEST SYSTEM
+==================================================
+
+Implement:
+
+- Main quests
+- Daily quests
+- Achievements
+- Event quests
+
+Examples:
+
+- Defeat 10 enemies
+- Defeat a boss
+- Complete dungeon floors
+- Upgrade equipment
+- Level up a hero
+- Collect gold
+- Complete PvP encounters
+- Upgrade a skill
+
+Features:
+
+- Progress tracking
+- Claimable rewards
+- Claim validation
+- Daily reset
+- Achievement milestones
+- Quest notifications
+
+Prevent duplicate reward claims.
+
+==================================================
+24. ADVERTISEMENT SYSTEM
+==================================================
+
+Implement an advertisement abstraction layer.
+
+Do not hardcode a commercial ad provider.
+
+The game must function without an ad SDK.
+
+Banner advertisements may appear only on:
+
+- Equipment screen
+- PvP entry screen
+
+Interstitial advertisements:
+
+- Minimum interval of 90 seconds during active gameplay.
+- Only show after a completed battle.
+- Never interrupt an active battle.
+- In PvP, eligible after every 3 completed battles.
+- Avoid displaying multiple ads consecutively.
+- Never show two ads for the same event.
+
+Rewarded advertisements:
+
+- Optional dungeon milestone rewards every 10 floors
+- Double offline rewards
+- Skill tree reset
+- Automatic skill allocation
+
+Requirements:
+
+- User consent for rewarded ads
+- Reward only after verified completion
+- No reward on cancellation
+- Graceful failure when ads are unavailable
+- No gameplay blocking
+- No fake ad completion in production
+
+Implement a development-only mock ad provider for testing.
+
+==================================================
+25. USER INTERFACE
+==================================================
+
+Create a complete fantasy-themed interface.
+
+Main game screen:
+
+- 3D dungeon viewport
+- Current floor
+- Hero health bars
+- Enemy health bars
+- Resource display
+- Combat status
+- Camera controls
+- Speed controls
+- Navigation
+
+Bottom navigation:
+
+- Dungeon
+- Heroes
+- Equipment
+- PvP
+- More
+
+Additional screens:
+
+- Hero details
+- Skill tree
+- Hero collection
+- Pet collection
+- Inventory
+- Equipment details
+- Furnace
+- Rune management
+- PvP
+- Prestige
+- Clan
+- Clan shop
+- Quests
+- Achievements
+- Events
+- Profile
+- Settings
+- Offline rewards
+- Tutorial
+
+All screens must be connected and functional.
+
+Use:
+
+- Responsive layouts
+- Large touch targets
+- Smooth transitions
+- Clear typography
+- Accessible contrast
+- Consistent fantasy icons
+- Modal dialogs
+- Tooltips
+- Loading indicators
+- Empty states
+- Error states
+
+Avoid clutter.
+
+The main game should remain visible whenever practical.
+
+==================================================
+26. PLAYER PROFILE
+==================================================
+
+Create a player profile containing:
+
+- Username
+- Profile level
+- Profile experience
+- Highest dungeon floor
+- Total enemies defeated
+- Total bosses defeated
+- Total gold earned
+- Total play time
+- PvP progress
+- Prestige level
+- Achievement count
+- Unlocked heroes
+
+Allow username customization.
+
+==================================================
+27. TUTORIAL SYSTEM
+==================================================
+
+Create an interactive first-time tutorial.
+
+Teach:
+
+- Automated combat
+- Dungeon progression
+- Hero selection
+- Equipment
+- Hero leveling
+- Skill trees
+- Inventory
+- Offline rewards
+- PvP
+- Prestige
+
+Tutorial steps should highlight actual interface elements.
+
+Allow skipping the tutorial.
+
+Allow replaying it from settings.
+
+Do not force long text explanations.
+
+==================================================
+28. LANGUAGE SYSTEM
+==================================================
+
+Default language:
+English.
+
+Additional language:
+Turkish.
+
+Implement complete localization.
+
+Every visible interface string must support both languages.
+
+Do not hardcode user-facing text throughout the code.
+
+Use translation dictionaries.
+
+Language can be changed in settings without restarting the game.
+
+==================================================
+29. SETTINGS
+==================================================
+
+Implement:
+
+- Language selection
+- Theme selection
+- Camera mode
+- Automatic camera transition
+- Camera zoom
+- Graphics quality
+- Particle effects
+- Damage number visibility
+- Combat log visibility
+- Game speed
+- Save export
+- Save import
+- Cloud synchronization
+- Account management
+- Tutorial replay
+
+Sound and music are deferred.
+
+Create a future-compatible audio architecture, but do not require audio assets.
+
+==================================================
+30. ACCOUNT AND CLOUD SAVE
+==================================================
+
+Use Supabase for optional online accounts.
+
+Support:
+
+- Google login
+- Guest mode
+- Local saves
+- Cloud saves
+- Account synchronization
+- Guest-to-account migration
+- Logout
+- Account deletion workflow
+
+The game must remain fully playable without login.
+
+Offline gameplay must work.
+
+Use IndexedDB for local persistence.
+
+Implement:
+
+- Automatic saving
+- Save versioning
+- Save migration
+- Save validation
+- Backup saves
+- Conflict detection
+- Recovery from corrupted saves
+
+Cloud synchronization must not silently overwrite newer progress.
+
+Use Supabase Row Level Security.
+
+Never expose service-role keys in frontend code.
+
+Provide:
+
+.env.example
+
+Provide database migration SQL.
+
+Provide clear setup instructions.
+
+If Supabase credentials are missing, automatically run in guest mode.
+
+Do not prevent the game from launching.
+
+==================================================
+31. PWA SUPPORT
+==================================================
+
+Make the game installable as a Progressive Web App.
+
+Implement:
+
+- Web app manifest
+- App icons
+- Service worker
+- Offline application shell
+- Asset caching
+- Update detection
+- Offline status indicator
+
+After the initial successful load, the game should remain playable offline.
+
+Avoid caching private authentication responses incorrectly.
+
+==================================================
+32. PERFORMANCE OPTIMIZATION
+==================================================
+
+The game must run smoothly on mid-range Android devices.
+
+Target:
+
+- 60 FPS on capable devices
+- 30 FPS fallback on weaker devices
+
+Use:
+
+- Instanced meshes
+- Object pooling
+- Shared materials
+- Shared geometries
+- Frustum culling
+- Level of detail where useful
+- Limited draw calls
+- Limited dynamic lights
+- Configurable shadows
+- Configurable particles
+- Adaptive pixel ratio
+- Efficient animation updates
+
+Do not create a new geometry or material for every enemy.
+
+Dispose of unused GPU resources.
+
+Pause unnecessary rendering when the tab is hidden.
+
+Keep simulation independent of frame rate.
+
+Provide quality presets:
+
+- Low
+- Medium
+- High
+- Ultra
+
+Default to an automatically selected safe quality level.
+
+==================================================
+33. PROJECT ARCHITECTURE
+==================================================
+
+Use a clean modular architecture.
+
+Suggested structure:
+
+src/
+  core/
+  engine/
+  rendering/
+  camera/
+  combat/
+  dungeon/
+  heroes/
+  enemies/
+  skills/
+  equipment/
+  inventory/
+  pets/
+  progression/
+  economy/
+  pvp/
+  prestige/
+  clans/
+  quests/
+  achievements/
+  rewards/
+  ads/
+  accounts/
+  cloud/
+  storage/
+  localization/
+  ui/
+  themes/
+  assets/
+  config/
+  tests/
+
+public/
+docs/
+supabase/
+
+Separate:
+
+- Game simulation
+- Rendering
+- UI
+- Data definitions
+- Persistence
+- Networking
+- Business logic
+
+Use strongly typed interfaces.
+
+Avoid giant monolithic files.
+
+Avoid circular dependencies.
+
+Use a centralized game state architecture.
+
+Use configurable data definitions for:
+
+- Heroes
+- Skills
+- Enemies
+- Items
+- Loot tables
+- Level requirements
+- Upgrade costs
+- Quests
+- Rewards
+- Dungeon scaling
+- PvP scaling
+
+==================================================
+34. BALANCING
+==================================================
+
+Create a coherent progression economy.
+
+The game should be enjoyable during the first minutes.
+
+Early progression should be fast.
+
+Later progression should become gradually more challenging.
+
+Avoid:
+
+- Impossible progression walls
+- Instant unlimited rewards
+- Negative statistics
+- Integer overflow
+- NaN values
+- Infinite combat loops
+- Infinite resource exploits
+
+Implement automated simulation tests to evaluate:
+
+- Hero survivability
+- Damage output
+- Healing effectiveness
+- Enemy difficulty
+- Boss difficulty
+- Gold generation
+- XP progression
+- Equipment progression
+- Offline rewards
+- PvP difficulty
+- Prestige bonuses
+
+Document balancing formulas.
+
+==================================================
+35. TESTING REQUIREMENTS
+==================================================
+
+Create automated tests for core systems.
+
+Test at minimum:
+
+- Combat turn order
+- Damage calculation
+- Critical hits
+- Healing
+- Status effects
+- Skill cooldowns
+- Hero leveling
+- Hero unlocking
+- Star upgrades
+- Equipment generation
+- Equipment upgrades
+- Inventory capacity
+- Auto-equip
+- Resource transactions
+- Dungeon progression
+- Boss spawning
+- Defeat retreat
+- Offline rewards
+- Duplicate reward prevention
+- PvP attempts
+- PvP regeneration
+- Prestige
+- Quest rewards
+- Save and load
+- Save migration
+- Localization
+- Cloud fallback
+
+Add browser-based integration tests where possible.
+
+Test mobile portrait layouts.
+
+Test desktop layout.
+
+Test offline mode.
+
+Test fresh installation.
+
+Test returning player flow.
+
+Test guest mode without Supabase credentials.
+
+Run:
+
+- TypeScript type checking
+- Unit tests
+- Integration tests
+- Production build
+
+Fix all errors before declaring completion.
+
+==================================================
+36. DEVELOPMENT DEBUG TOOLS
+==================================================
+
+Create a development-only debug panel.
+
+Include:
+
+- Add gold
+- Add gems
+- Add shards
+- Unlock heroes
+- Set hero level
+- Set dungeon floor
+- Spawn boss
+- Generate equipment
+- Simulate defeat
+- Simulate offline time
+- Reset save
+- Export game state
+- Import game state
+- Toggle performance statistics
+
+Debug tools must not be available in production builds.
+
+==================================================
+37. DOCUMENTATION
+==================================================
+
+Create:
+
+README.md
+
+Include:
+
+- Game overview
+- Features
+- Installation
+- Development commands
+- Production build
+- Project structure
+- Controls
+- Save system
+- Supabase setup
+- PWA installation
+- Deployment instructions
+- Testing instructions
+
+Also create:
+
+docs/GAME_DESIGN.md
+docs/ARCHITECTURE.md
+docs/BALANCING.md
+docs/REPOSITORY_RESEARCH.md
+docs/TESTING.md
+docs/DEPLOYMENT.md
+docs/IMPLEMENTATION_STATUS.md
+
+Document any external assets and licenses.
+
+==================================================
+38. AUTONOMOUS EXECUTION WORKFLOW
+==================================================
+
+You must execute the project, not merely describe how to execute it.
+
+Start by inspecting the current directory.
+
+If the directory is empty, initialize the project.
+
+If files already exist, inspect them before modifying anything.
+
+Do not delete unrelated user files.
+
+Then complete the following phases autonomously:
+
+PHASE 1:
+- Repository research
+- Architecture
+- Project initialization
+- Dependency installation
+
+PHASE 2:
+- Three.js rendering
+- Procedural dungeon
+- Hero models
+- Enemy models
+- Camera system
+
+PHASE 3:
+- Combat engine
+- Hero abilities
+- Enemy AI
+- Dungeon progression
+- Boss encounters
+
+PHASE 4:
+- Hero progression
+- Skill trees
+- Equipment
+- Inventory
+- Economy
+- Pets
+
+PHASE 5:
+- PvP
+- Prestige
+- Clans
+- Quests
+- Achievements
+
+PHASE 6:
+- Complete UI
+- Themes
+- Localization
+- Tutorial
+- Settings
+
+PHASE 7:
+- Local saves
+- Offline rewards
+- Supabase integration
+- PWA
+
+PHASE 8:
+- Advertisement abstraction
+- Performance optimization
+- Debug tools
+
+PHASE 9:
+- Automated testing
+- Browser testing
+- Bug fixing
+- Balancing
+- Production build
+
+PHASE 10:
+- Documentation
+- Final verification
+- Completion report
+
+Do not stop after each phase to ask for permission.
+
+Continue automatically until all requirements are implemented.
+
+If a tool, dependency, repository, or external service is unavailable, implement the best functional local alternative and document the limitation.
+
+Do not invent successful test results.
+
+==================================================
+39. ACCEPTANCE CRITERIA
+==================================================
+
+The project is complete only when:
+
+1. The game launches successfully.
+2. A new player can start as a guest.
+3. Demirkan and Alin are unlocked.
+4. Heroes automatically explore the dungeon.
+5. Combat works without manual input.
+6. Skills and effects function.
+7. Enemies can defeat the party.
+8. Bosses appear every 10 floors.
+9. Special bosses appear every 100 floors.
+10. Loot drops correctly.
+11. Equipment can be managed.
+12. Hero levels and skill trees work.
+13. Inventory upgrades work.
+14. Hero unlocking works.
+15. Pets provide bonuses.
+16. Offline rewards work.
+17. PvP has 20 sections and 60 encounters.
+18. PvP attempts regenerate.
+19. Prestige works.
+20. Clan systems work.
+21. Quests and achievements work.
+22. English and Turkish work.
+23. Both visual themes work.
+24. Saves survive browser restarts.
+25. Offline gameplay works.
+26. Supabase integration is ready.
+27. PWA installation works.
+28. Mobile portrait layout works.
+29. Desktop layout works.
+30. Production build succeeds.
+31. Core automated tests pass.
+32. No visible button is nonfunctional.
+33. No unfinished placeholder systems remain.
+
+==================================================
+40. FINAL DELIVERY
+==================================================
+
+After implementation:
+
+- Run the complete test suite.
+- Run the production build.
+- Fix discovered issues.
+- Start the development server if possible.
+- Provide the local URL.
+- Explain how to launch the game.
+- Explain how to configure Supabase.
+- Explain how to deploy the game.
+- List completed features.
+- Report actual test results.
+- Clearly disclose any remaining limitations.
+
+Do not claim that unimplemented features are complete.
+
+Do not return only code snippets.
+
+Create and modify the actual project files.
+
+The final result must be a complete, playable, visually attractive, maintainable game named Noobs-Ways.
+
+BEGIN NOW.
+
+Inspect the project directory and autonomously implement the entire game.

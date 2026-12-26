@@ -1,0 +1,439 @@
+import React, {useState} from 'react';
+import {Box, Check, Lock, Plus, Star, Swords} from 'lucide-react';
+import {BALANCE, starUpgradeCost} from '../../config/balance';
+import {HERO_DEFINITIONS, HERO_IDS} from '../../config/heroes';
+import {PET_DEFINITIONS, petBonusScale, petUpgradeCost} from '../../config/pets';
+import type {HeroId} from '../../core/types';
+import {formatCompact} from '../../core/utils';
+import {getHeroPower} from '../../heroes/heroSystem';
+import type {useGameEngine} from '../../hooks/useGameEngine';
+import {t} from '../../localization';
+import {RARITY_COLORS} from '../../themes';
+import {HeroDetailView} from '../components/HeroDetailView';
+import {HeroPortrait} from '../components/HeroPortrait';
+
+interface Props {
+  engine: ReturnType<typeof useGameEngine>;
+  selectedHeroId?: HeroId | null;
+  onSelectHeroId?: (id: HeroId | null) => void;
+  onOpenEquipment?: () => void;
+}
+
+export const HeroesScreen: React.FC<Props> = ({
+  engine,
+  selectedHeroId: controlledHeroId,
+  onSelectHeroId,
+  onOpenEquipment,
+}) => {
+  const {save} = engine;
+  const lang = save.settings.language;
+  const [subTab, setSubTab] = useState<'roster' | 'boxes' | 'pets'>('roster');
+  const [localHeroId, setLocalHeroId] = useState<HeroId | null>(null);
+
+  const selectedHero = controlledHeroId !== undefined ? controlledHeroId : localHeroId;
+  const setSelectedHero = (id: HeroId | null) => {
+    if (onSelectHeroId) onSelectHeroId(id);
+    else setLocalHeroId(id);
+  };
+
+  // Dedicated full-view Hero Inspect & Upgrade screen
+  if (selectedHero) {
+    return (
+      <HeroDetailView
+        engine={engine}
+        heroId={selectedHero}
+        onSelectHero={(id) => setSelectedHero(id)}
+        onBack={() => setSelectedHero(null)}
+        onOpenEquipment={onOpenEquipment}
+      />
+    );
+  }
+
+  const unlockedCount = HERO_IDS.filter((id) => save.heroes[id].unlocked).length;
+  const totalTeamPower = save.party.reduce((sum, hid) => {
+    const h = save.heroes[hid];
+    return sum + (h?.unlocked ? getHeroPower(h, save) : 0);
+  }, 0);
+
+  // Show unlocked heroes first in the collection grid
+  const sortedHeroes = [...HERO_IDS].sort((a, b) => {
+    const ua = save.heroes[a].unlocked ? 1 : 0;
+    const ub = save.heroes[b].unlocked ? 1 : 0;
+    if (ua !== ub) return ub - ua;
+    return 0;
+  });
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Top Sub-Tabs */}
+      <div
+        className="flex gap-1.5 px-3 pt-2.5 pb-2 border-b shrink-0"
+        style={{backgroundColor: 'var(--nw-bg-surface)', borderColor: 'var(--nw-border)'}}
+      >
+        {(['roster', 'boxes', 'pets'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setSubTab(tab)}
+            className="flex-1 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
+            style={{
+              backgroundColor: subTab === tab ? 'var(--nw-accent)' : 'var(--nw-bg-elevated)',
+              color: subTab === tab ? 'var(--nw-accent-text)' : 'var(--nw-text-muted)',
+            }}
+          >
+            {tab === 'roster'
+              ? t(lang, 'hero_roster')
+              : tab === 'boxes'
+                ? `${t(lang, 'hero_boxes')} (${save.heroBoxes})`
+                : t(lang, 'hero_pets')}
+          </button>
+        ))}
+      </div>
+
+      {subTab === 'roster' && (
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {/* A. FIXED / PINNED ACTIVE TEAM SECTION (never scrolls with collection) */}
+          <section
+            className="shrink-0 px-3 py-3 border-b"
+            style={{
+              backgroundColor: 'var(--nw-bg-surface)',
+              borderColor: 'var(--nw-border-strong)',
+            }}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5">
+                <span className="font-display text-xs font-bold tracking-wide" style={{color: 'var(--nw-accent)'}}>
+                  {t(lang, 'your_team')}
+                </span>
+                <span className="font-mono-num text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                  {save.party.length}/{BALANCE.maxPartySize}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 font-mono-num text-[11px] font-semibold" style={{color: 'var(--nw-text)'}}>
+                <Swords className="w-3.5 h-3.5" style={{color: 'var(--nw-accent)'}} />
+                <span>{formatCompact(totalTeamPower)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {[0, 1, 2].map((idx) => {
+                const hid = save.party[idx];
+                if (!hid) {
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-dashed py-4 px-2 flex flex-col items-center justify-center text-center"
+                      style={{borderColor: 'var(--nw-border)', color: 'var(--nw-text-muted)', backgroundColor: 'var(--nw-bg-base)'}}
+                    >
+                      <Plus className="w-5 h-5 mb-1 opacity-50" />
+                      <span className="text-[10px] font-medium">{t(lang, 'empty_slot')}</span>
+                    </div>
+                  );
+                }
+
+                const h = save.heroes[hid];
+                const def = HERO_DEFINITIONS[hid];
+                const power = getHeroPower(h, save);
+                const nextStar = starUpgradeCost(h.stars);
+                const shardPct = Math.min(100, (h.shards / Math.max(1, nextStar.shards)) * 100);
+
+                return (
+                  <button
+                    key={hid}
+                    type="button"
+                    onClick={() => setSelectedHero(hid)}
+                    className="nw-panel-elevated rounded-xl p-2 flex flex-col items-center text-center relative transition-transform active:scale-95"
+                    style={{
+                      borderColor: RARITY_COLORS[def.rarity],
+                      boxShadow: `inset 0 0 18px ${def.palette.primary}28`,
+                    }}
+                  >
+                    <div className="w-full flex items-center justify-between text-[10px] mb-1">
+                      <span className="font-semibold truncate">{def.name}</span>
+                      <span className="font-mono-num shrink-0 ml-0.5" style={{color: 'var(--nw-accent)'}}>
+                        Lv.{h.level}
+                      </span>
+                    </div>
+
+                    <HeroPortrait heroId={hid} size={52} />
+
+                    <div className="font-mono-num text-[11px] font-bold mt-1" style={{color: 'var(--nw-text)'}}>
+                      {formatCompact(power)}
+                    </div>
+
+                    <div className="flex items-center gap-0.5 mt-0.5">
+                      {Array.from({length: Math.min(5, h.stars)}).map((_, i) => (
+                        <Star key={i} className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
+                      ))}
+                      {h.stars > 5 && (
+                        <span className="font-mono-num text-[9px] text-yellow-400">{h.stars}</span>
+                      )}
+                    </div>
+
+                    <div className="w-full mt-1.5">
+                      <div className="h-1.5 rounded-full overflow-hidden" style={{backgroundColor: 'var(--nw-bg-base)'}}>
+                        <div className="h-full" style={{width: `${shardPct}%`, backgroundColor: 'var(--nw-accent)'}} />
+                      </div>
+                      <div className="font-mono-num text-[9px] mt-0.5" style={{color: 'var(--nw-text-muted)'}}>
+                        {h.shards}/{nextStar.shards}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* B. INDEPENDENTLY SCROLLABLE 3-COLUMN HERO COLLECTION */}
+          <section className="nw-scroll flex-1 px-3 py-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-xs font-bold tracking-wide">
+                {t(lang, 'hero_collection')}{' '}
+                <span className="font-mono-num" style={{color: 'var(--nw-accent)'}}>
+                  {unlockedCount}/{HERO_IDS.length}
+                </span>
+              </span>
+              <span className="text-[10px]" style={{color: 'var(--nw-text-muted)'}}>
+                {t(lang, 'tap_to_inspect')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pb-2">
+              {sortedHeroes.map((hid) => {
+                const def = HERO_DEFINITIONS[hid];
+                const h = save.heroes[hid];
+                const inParty = save.party.includes(hid);
+                const power = h.unlocked ? getHeroPower(h, save) : 0;
+                const shardsTotal = h.shards + save.economy.currencies.heroShards;
+                const canUnlock = !h.unlocked && shardsTotal >= def.unlockShards;
+                const nextStar = starUpgradeCost(h.stars);
+                const barPct = h.unlocked
+                  ? Math.min(100, (h.shards / Math.max(1, nextStar.shards)) * 100)
+                  : Math.min(100, (shardsTotal / Math.max(1, def.unlockShards)) * 100);
+
+                return (
+                  <div
+                    key={hid}
+                    className="nw-panel rounded-xl p-2 flex flex-col items-center text-center relative transition-transform active:scale-[0.98]"
+                    style={{
+                      borderColor: inParty
+                        ? 'var(--nw-accent)'
+                        : canUnlock
+                          ? 'var(--nw-heal)'
+                          : h.unlocked
+                            ? `${RARITY_COLORS[def.rarity]}99`
+                            : 'var(--nw-border)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHero(hid)}
+                      className="w-full flex flex-col items-center"
+                    >
+                      <div className="w-full flex items-center justify-between text-[10px] mb-1">
+                        <span className="font-semibold truncate">{def.name}</span>
+                        {!h.unlocked && <Lock className="w-3 h-3 shrink-0" style={{color: canUnlock ? 'var(--nw-heal)' : 'var(--nw-text-muted)'}} />}
+                        {h.unlocked && (
+                          <span className="font-mono-num shrink-0" style={{color: 'var(--nw-text-muted)'}}>
+                            {h.level}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="relative">
+                        <HeroPortrait
+                          heroId={hid}
+                          size={54}
+                          className={h.unlocked ? '' : 'opacity-40 grayscale'}
+                        />
+                        {inParty && (
+                          <span
+                            className="absolute -top-1 -right-1 w-4 h-4 rounded-full flex items-center justify-center"
+                            style={{backgroundColor: 'var(--nw-accent)', color: 'var(--nw-accent-text)'}}
+                            aria-label={t(lang, 'selected')}
+                          >
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-[9px] mt-1 truncate w-full" style={{color: RARITY_COLORS[def.rarity]}}>
+                        {t(lang, `cls_${def.classKey}`)}
+                      </div>
+
+                      {h.unlocked ? (
+                        <>
+                          <div className="font-mono-num text-[10px] font-semibold mt-0.5">
+                            {formatCompact(power)}
+                          </div>
+                          <div className="flex items-center gap-0.5 mt-0.5">
+                            {Array.from({length: Math.min(5, h.stars)}).map((_, i) => (
+                              <Star key={i} className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="font-mono-num text-[10px] mt-1" style={{color: canUnlock ? 'var(--nw-heal)' : 'var(--nw-text-muted)'}}>
+                          {shardsTotal}/{def.unlockShards}
+                        </div>
+                      )}
+
+                      <div className="w-full h-1.5 rounded-full overflow-hidden mt-1.5" style={{backgroundColor: 'var(--nw-bg-elevated)'}}>
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${barPct}%`,
+                            backgroundColor: h.unlocked
+                              ? 'var(--nw-accent)'
+                              : canUnlock
+                                ? 'var(--nw-heal)'
+                                : 'var(--nw-text-muted)',
+                          }}
+                        />
+                      </div>
+                    </button>
+
+                    {h.unlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => engine.togglePartyMember(hid)}
+                        className={
+                          inParty
+                            ? 'nw-btn-primary w-full mt-1.5 py-1 rounded-lg text-[10px]'
+                            : 'nw-btn-secondary w-full mt-1.5 py-1 rounded-lg text-[10px]'
+                        }
+                      >
+                        {inParty ? t(lang, 'selected') : t(lang, 'add')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => engine.unlockHeroWithShards(hid)}
+                        disabled={!canUnlock}
+                        className="nw-btn-primary w-full mt-1.5 py-1 rounded-lg text-[10px]"
+                      >
+                        {t(lang, 'unlock')}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {subTab === 'boxes' && (
+        <div className="nw-scroll flex-1 p-3">
+          <div className="nw-panel rounded-xl p-4 text-center space-y-3">
+            <Box className="w-12 h-12 mx-auto" style={{color: 'var(--nw-accent)'}} />
+            <div className="font-display text-base font-bold">
+              {t(lang, 'hero_boxes')}: <span className="font-mono-num">{save.heroBoxes}</span>
+            </div>
+            <p className="text-xs" style={{color: 'var(--nw-text-muted)'}}>
+              {t(lang, 'box_odds')}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={engine.openHeroBox}
+                disabled={save.heroBoxes <= 0}
+                className="nw-btn-primary py-2.5 rounded-lg text-xs"
+              >
+                {t(lang, 'open_box')}
+              </button>
+              <button
+                onClick={engine.buyHeroBox}
+                disabled={save.economy.currencies.gems < BALANCE.heroBoxGemCost}
+                className="nw-btn-secondary py-2.5 rounded-lg text-xs font-mono-num"
+              >
+                {t(lang, 'buy_box')} · {BALANCE.heroBoxGemCost}💎
+              </button>
+            </div>
+            {engine.boxResult && (
+              <div className="nw-panel-elevated p-3 rounded-lg flex items-center gap-3 text-left">
+                <HeroPortrait heroId={engine.boxResult.heroId} size={46} />
+                <div>
+                  <div className="font-display text-sm font-bold">
+                    {HERO_DEFINITIONS[engine.boxResult.heroId].name}
+                  </div>
+                  <div className="text-xs" style={{color: engine.boxResult.isNew ? 'var(--nw-heal)' : 'var(--nw-accent)'}}>
+                    {engine.boxResult.isNew
+                      ? t(lang, 'box_result_new')
+                      : `${t(lang, 'box_result_dup')} (+${engine.boxResult.shardsGained})`}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'pets' && (
+        <div className="nw-scroll flex-1 p-3 space-y-2">
+          {PET_DEFINITIONS.map((pet) => {
+            const st = save.pets[pet.id];
+            const isActive = save.activePetId === pet.id;
+            const sc = petBonusScale(st?.level ?? 1);
+            const cost = petUpgradeCost(pet.baseCost, st?.level ?? 1);
+            const bonuses: string[] = [];
+            if (pet.bonuses.atkPct) bonuses.push(`+${Math.round(pet.bonuses.atkPct * sc * 100)}% ${t(lang, 'pet_bonus_atk')}`);
+            if (pet.bonuses.defPct) bonuses.push(`+${Math.round(pet.bonuses.defPct * sc * 100)}% ${t(lang, 'pet_bonus_def')}`);
+            if (pet.bonuses.hpPct) bonuses.push(`+${Math.round(pet.bonuses.hpPct * sc * 100)}% ${t(lang, 'pet_bonus_hp')}`);
+            if (pet.bonuses.goldPct) bonuses.push(`+${Math.round(pet.bonuses.goldPct * sc * 100)}% ${t(lang, 'pet_bonus_gold')}`);
+            if (pet.bonuses.xpPct) bonuses.push(`+${Math.round(pet.bonuses.xpPct * sc * 100)}% ${t(lang, 'pet_bonus_xp')}`);
+            if (pet.bonuses.offlinePct) bonuses.push(`+${Math.round(pet.bonuses.offlinePct * sc * 100)}% ${t(lang, 'pet_bonus_offline')}`);
+
+            return (
+              <div key={pet.id} className="nw-panel rounded-xl p-3 flex items-center gap-3">
+                <div
+                  className="w-11 h-11 rounded-lg flex items-center justify-center shrink-0"
+                  style={{backgroundColor: pet.color, border: `2px solid ${pet.accent}`}}
+                >
+                  <div className="w-4 h-4 rotate-45 rounded-sm" style={{backgroundColor: pet.accent}} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-sm font-bold">{t(lang, pet.nameKey)}</span>
+                    <span className="text-[10px]" style={{color: RARITY_COLORS[pet.rarity]}}>
+                      {t(lang, `rar_${pet.rarity}`)}
+                    </span>
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    {st?.unlocked ? `Lv.${st.level} · ` : ''}{bonuses.join(' · ')}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1 shrink-0">
+                  {st?.unlocked ? (
+                    <>
+                      <button
+                        onClick={() => engine.selectOrUnlockPet(pet.id)}
+                        className={isActive ? 'nw-btn-primary px-2.5 py-1 rounded text-[11px]' : 'nw-btn-secondary px-2.5 py-1 rounded text-[11px]'}
+                      >
+                        {t(lang, isActive ? 'selected' : 'select')}
+                      </button>
+                      <button
+                        onClick={() => engine.upgradePet(pet.id)}
+                        disabled={save.economy.currencies.gold < cost}
+                        className="nw-btn-secondary px-2.5 py-1 rounded text-[10px] font-mono-num"
+                      >
+                        {formatCompact(cost)}g
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => engine.selectOrUnlockPet(pet.id)}
+                      disabled={save.economy.currencies.gems < pet.unlockCostGems}
+                      className="nw-btn-primary px-2.5 py-1.5 rounded text-[11px] font-mono-num"
+                    >
+                      {pet.unlockCostGems}💎
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
