@@ -895,7 +895,7 @@ export function useGameEngine() {
         if (!heroId || !prev.heroes[heroId]?.unlocked || !prev.party.includes(heroId)) return prev;
         inventory = {...inventory, items: [...inventory.items, item]};
         const hero = prev.heroes[heroId];
-        return {...prev, inventory, heroes: {...prev.heroes, [heroId]: {...hero, equipment: {...hero.equipment, [item.slot]: item.id}}}};
+        return {...prev, inventory, heroes: {...prev.heroes, [heroId]: {...hero, equipment: {...hero.equipment, [item.slot]: item.id}}};
       }
       const equipped = getEquippedItemIds(prev.heroes);
       const count = inventory.items.filter(i => !equipped.has(i.id)).length;
