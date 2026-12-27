@@ -96,6 +96,7 @@ export function sanitizeSaveForCloud(save: GameSaveData, uid: string): GameSaveD
     inventory: {
       ...save.inventory,
       items: safeItems,
+      pendingLootQueue: (save.inventory.pendingLootQueue ?? []).slice(0, 40),
     },
     pets: save.pets,
     activePetId: save.activePetId ? save.activePetId.slice(0, 64) : null,

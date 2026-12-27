@@ -5,6 +5,7 @@ import {useGameEngine} from '../hooks/useGameEngine';
 import {t} from '../localization';
 import {getClaimableQuestCount} from '../progression/questSystem';
 import {DungeonViewport} from './components/DungeonViewport';
+import {LootCardDeckOverlay} from './components/LootCardDeckOverlay';
 import {Modal} from './components/Modal';
 import {OfflineIndicator} from './components/PWAControls';
 import {PvPChestOverlay} from './components/PvPChestOverlay';
@@ -31,6 +32,7 @@ export const AppShell: React.FC = () => {
   const lang = save.settings.language;
   const isQuartz = save.settings.theme === 'quartz';
   const claimableQuests = getClaimableQuestCount(save);
+  const pendingLootCount = save.inventory.pendingLootQueue?.length ?? 0;
 
   const handleSelectTab = (next: TabId) => {
     if (next !== 'dungeon') {
@@ -79,7 +81,7 @@ export const AppShell: React.FC = () => {
   const navItems: {id: TabId; labelKey: string; icon: React.ComponentType<{className?: string}>; dot?: boolean}[] = [
     {id: 'dungeon', labelKey: 'nav_dungeon', icon: Castle},
     {id: 'heroes', labelKey: 'nav_heroes', icon: Users, dot: save.heroBoxes > 0},
-    {id: 'equipment', labelKey: 'nav_equipment', icon: Shield, dot: save.inventory.overflowQueue.length > 0},
+    {id: 'equipment', labelKey: 'nav_equipment', icon: Shield, dot: save.inventory.overflowQueue.length > 0 || pendingLootCount > 0},
     {id: 'pvp', labelKey: 'nav_pvp', icon: Swords},
     {id: 'more', labelKey: 'nav_more', icon: Menu, dot: claimableQuests > 0},
   ];
@@ -117,7 +119,7 @@ export const AppShell: React.FC = () => {
           <div className={tab === 'dungeon' ? 'w-full h-full' : 'hidden'}>
             <DungeonViewport
               engine={engine}
-              paused={Boolean(engine.pvpAdventure)}
+              paused={Boolean(engine.pvpAdventure) || pendingLootCount > 0}
               questsOpen={questsFloatingOpen}
               onToggleQuests={() => setQuestsFloatingOpen((prev) => !prev)}
               onInspectHero={handleInspectHeroFromBattle}
@@ -313,6 +315,11 @@ export const AppShell: React.FC = () => {
 
       {/* Standalone 3D Milestone Chest Overlay (from bottom chest bar) */}
       {engine.pvpChestModal && <PvPChestOverlay engine={engine} />}
+
+      {/* Centralized Swipeable Loot Card Deck Overlay (pauses dungeon combat until resolved) */}
+      {!engine.pvpAdventure && !engine.pvpChestModal && pendingLootCount > 0 && (
+        <LootCardDeckOverlay engine={engine} />
+      )}
     </div>
   );
 };

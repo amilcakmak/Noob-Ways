@@ -5,7 +5,11 @@ import {computeChecksum, deepClone} from '../core/utils';
 import {createInitialDungeonProgress} from '../dungeon/dungeonSystem';
 import {createInitialEconomy} from '../economy/economy';
 import {createInitialHeroes} from '../heroes/heroSystem';
-import {createInitialInventory} from '../inventory/inventorySystem';
+import {
+  MAX_PENDING_LOOT_QUEUE,
+  createDefaultAutoSellRules,
+  createInitialInventory,
+} from '../inventory/inventorySystem';
 import {createInitialClanState} from '../progression/clanSystem';
 import {createInitialPrestigeState} from '../progression/prestigeSystem';
 import {createInitialPvPState, regeneratePvPAttempts, syncPvPChestCooldown} from '../progression/pvpSystem';
@@ -137,11 +141,40 @@ export function migrateSave(raw: unknown, now = Date.now()): GameSaveData {
     },
     dungeon: {...fallback.dungeon, ...src.dungeon},
     heroes: {...fallback.heroes, ...src.heroes},
-    inventory: {
-      ...fallback.inventory,
-      ...src.inventory,
-      autoSellRarities: {...fallback.inventory.autoSellRarities, ...src.inventory.autoSellRarities},
-    },
+    inventory: (() => {
+      const defRules = createDefaultAutoSellRules();
+      const rawInv = src.inventory;
+      const mergedRarities = {
+        ...defRules.rarities,
+        ...rawInv?.autoSellRarities,
+        ...rawInv?.autoSellRules?.rarities,
+      };
+      const rawQueue = Array.isArray(rawInv?.pendingLootQueue)
+        ? rawInv.pendingLootQueue.filter((e) => e && e.item && typeof e.item.id === 'string')
+        : [];
+      const seen = new Set<string>();
+      const dedupQueue = rawQueue.filter((e) => {
+        if (seen.has(e.item.id)) return false;
+        seen.add(e.item.id);
+        return true;
+      }).slice(0, MAX_PENDING_LOOT_QUEUE);
+      return {
+        ...fallback.inventory,
+        ...rawInv,
+        items: Array.isArray(rawInv?.items) ? rawInv.items : [],
+        runes: Array.isArray(rawInv?.runes) ? rawInv.runes : [],
+        overflowQueue: Array.isArray(rawInv?.overflowQueue) ? rawInv.overflowQueue : [],
+        autoSellRarities: mergedRarities,
+        autoSellEnabled: Boolean(rawInv?.autoSellEnabled),
+        autoSellRules: {
+          rarities: mergedRarities,
+          allowHighRarity: Boolean(rawInv?.autoSellRules?.allowHighRarity),
+          allowUniqueOrRelic: Boolean(rawInv?.autoSellRules?.allowUniqueOrRelic),
+          allowLockedOrProtected: Boolean(rawInv?.autoSellRules?.allowLockedOrProtected),
+        },
+        pendingLootQueue: dedupQueue,
+      };
+    })(),
     pets: {...fallback.pets, ...src.pets},
     pvp: (() => {
       const rawPvp = {...fallback.pvp, ...src.pvp};

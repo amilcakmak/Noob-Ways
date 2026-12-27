@@ -7,6 +7,7 @@ import {
   Shield,
   User,
 } from 'lucide-react';
+import {RARITY_ORDER} from '../../config/balance';
 import {CLAN_SHOP_ITEMS, SIMULATED_CLANS} from '../../config/clans';
 import {HERO_DEFINITIONS} from '../../config/heroes';
 import {
@@ -19,9 +20,11 @@ import {useFirebase} from '../../cloud/FirebaseProvider';
 import type {GraphicsQuality, QuestCategory} from '../../core/types';
 import {formatCompact, formatDuration} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
+import {getResolvedAutoSellRules} from '../../inventory/inventorySystem';
 import {t} from '../../localization';
 import {getClaimableQuestCount} from '../../progression/questSystem';
 import {exportSaveToJson} from '../../storage/saveService';
+import {RARITY_COLORS} from '../../themes';
 import {DebugPanel} from '../components/DebugPanel';
 import {PWAInstallButton} from '../components/PWAControls';
 import {QuestsPanel} from '../components/QuestsPanel';
@@ -373,10 +376,9 @@ export const MoreScreen: React.FC<{
                   ['autoCameraTransition', 'set_auto_cam'],
                   ['particlesEnabled', 'set_particles'],
                   ['showDamageNumbers', 'set_dmg_nums'],
-                  ['autoEquipFree', 'set_auto_equip'],
                 ] as const
               ).map(([key, labelKey]) => (
-                <label key={key} className="flex items-center justify-between cursor-pointer">
+                <label key={key} className="flex items-center justify-between cursor-pointer min-h-[32px]">
                   <span>{t(lang, labelKey)}</span>
                   <input
                     type="checkbox"
@@ -397,6 +399,102 @@ export const MoreScreen: React.FC<{
                 <PWAInstallButton lang={lang} />
               </div>
             </div>
+
+            {/* Loot Automation: Auto-Equip & Separate Auto-Sell */}
+            {(() => {
+              const autoSellRules = getResolvedAutoSellRules(save.inventory);
+              const autoSellEnabled = Boolean(save.inventory.autoSellEnabled);
+              return (
+                <div className="nw-panel rounded-xl p-3 space-y-3">
+                  {/* Otomatik Ekipman */}
+                  <div className="space-y-1">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer min-h-[32px]">
+                      <span className="font-display text-xs font-bold">{t(lang, 'set_auto_equip')}</span>
+                      <input
+                        type="checkbox"
+                        checked={save.settings.autoEquipFree}
+                        onChange={(e) => engine.setSetting('autoEquipFree', e.target.checked)}
+                        className="w-4 h-4 accent-yellow-500 shrink-0"
+                      />
+                    </label>
+                    <p className="text-[11px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
+                      {t(lang, 'set_auto_equip_desc')}
+                    </p>
+                  </div>
+
+                  {/* Otomatik Satış (Ayrı Ayar) */}
+                  <div className="pt-2.5 border-t space-y-2" style={{borderColor: 'var(--nw-border)'}}>
+                    <div className="space-y-1">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer min-h-[32px]">
+                        <span className="font-display text-xs font-bold">{t(lang, 'set_auto_sell')}</span>
+                        <input
+                          type="checkbox"
+                          checked={autoSellEnabled}
+                          onChange={(e) => engine.setAutoSellEnabled(e.target.checked)}
+                          className="w-4 h-4 accent-yellow-500 shrink-0"
+                        />
+                      </label>
+                      <p className="text-[11px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
+                        {t(lang, 'set_auto_sell_desc')}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold" style={{color: 'var(--nw-text-muted)'}}>
+                        {t(lang, 'eq_auto_sell')}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {RARITY_ORDER.map((r) => {
+                          const active = Boolean(autoSellRules.rarities[r]);
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => engine.toggleAutoSellRarity(r)}
+                              className="px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-medium border"
+                              style={{
+                                borderColor: active ? RARITY_COLORS[r] : 'var(--nw-border)',
+                                backgroundColor: active ? 'var(--nw-bg-elevated)' : 'transparent',
+                                color: active ? RARITY_COLORS[r] : 'var(--nw-text-muted)',
+                              }}
+                            >
+                              {t(lang, `rar_${r}`)} {active ? '✓' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>
+                      {(
+                        [
+                          ['allowHighRarity', 'eq_allow_high_rarity'],
+                          ['allowUniqueOrRelic', 'eq_allow_unique'],
+                          ['allowLockedOrProtected', 'eq_allow_protected'],
+                        ] as const
+                      ).map(([ruleKey, labelKey]) => (
+                        <label
+                          key={ruleKey}
+                          className="flex items-center justify-between gap-2.5 cursor-pointer text-[11px] min-h-[30px]"
+                        >
+                          <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, labelKey)}</span>
+                          <input
+                            type="checkbox"
+                            checked={autoSellRules[ruleKey]}
+                            onChange={(e) => engine.setAutoSellRuleToggle(ruleKey, e.target.checked)}
+                            className="w-4 h-4 accent-yellow-500 shrink-0"
+                          />
+                        </label>
+                      ))}
+                    </div>
+
+                    <p className="text-[10px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
+                      {t(lang, 'eq_auto_sell_note')}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Cloud Sync (Firebase Auth + Firestore) */}
             <div className="nw-panel rounded-xl p-3 space-y-2">

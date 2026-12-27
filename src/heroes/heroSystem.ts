@@ -273,3 +273,145 @@ export function getHeroEquipmentScore(item: EquipmentItem): number {
     (item.relicEffect ? 120 : 0)
   );
 }
+
+const CLASS_STAT_WEIGHTS: Record<
+  HeroState['id'],
+  Partial<Record<keyof Omit<StatBlock, 'hp'>, number>>
+> = {
+  demirkan: {maxHp: 0.3, patk: 4.8, matk: 0.4, def: 3.0, spd: 2.2, critChance: 280, critDmg: 150, blockChance: 160, dodgeChance: 90, healPower: 25, effectRes: 90},
+  alin: {maxHp: 0.32, patk: 0.3, matk: 3.6, def: 2.4, spd: 3.2, critChance: 140, critDmg: 70, blockChance: 80, dodgeChance: 130, healPower: 340, effectRes: 190},
+  kael: {maxHp: 0.18, patk: 4.9, matk: 0.3, def: 1.5, spd: 3.6, critChance: 420, critDmg: 220, blockChance: 50, dodgeChance: 220, healPower: 20, effectRes: 80},
+  lina: {maxHp: 0.2, patk: 0.3, matk: 5.2, def: 1.6, spd: 3.0, critChance: 340, critDmg: 210, blockChance: 40, dodgeChance: 130, healPower: 40, effectRes: 150},
+  boran: {maxHp: 0.52, patk: 2.2, matk: 0.3, def: 4.6, spd: 1.6, critChance: 90, critDmg: 60, blockChance: 340, dodgeChance: 90, healPower: 60, effectRes: 220},
+  veyra: {maxHp: 0.2, patk: 5.0, matk: 0.5, def: 1.5, spd: 4.0, critChance: 410, critDmg: 240, blockChance: 50, dodgeChance: 260, healPower: 20, effectRes: 100},
+  aurel: {maxHp: 0.38, patk: 3.2, matk: 2.2, def: 3.6, spd: 2.2, critChance: 190, critDmg: 100, blockChance: 240, dodgeChance: 110, healPower: 210, effectRes: 190},
+  morvane: {maxHp: 0.26, patk: 0.4, matk: 5.0, def: 2.0, spd: 2.8, critChance: 310, critDmg: 180, blockChance: 60, dodgeChance: 120, healPower: 130, effectRes: 180},
+};
+
+export function isEquipmentCompatibleWithHero(_item: EquipmentItem, _hero: HeroState): boolean {
+  // All 8 heroes can equip all 7 equipment slots without hard class lockouts.
+  return true;
+}
+
+export function getHeroClassEquipmentScore(
+  item: EquipmentItem,
+  heroId: HeroId,
+  hero?: HeroState,
+  allItems?: EquipmentItem[],
+): number {
+  const s = computeItemEffectiveStats(item);
+  const w = CLASS_STAT_WEIGHTS[heroId];
+  let score = 0;
+
+  for (const [k, rawVal] of Object.entries(s)) {
+    const key = k as keyof Omit<StatBlock, 'hp'>;
+    if (typeof rawVal !== 'number' || rawVal === 0) continue;
+    score += rawVal * (w[key] ?? 1);
+  }
+
+  // Factor existing hero orientation (e.g., if hero is already stacked in patk vs matk)
+  if (hero && allItems) {
+    let existingPatk = 0;
+    let existingMatk = 0;
+    const itemMap = new Map(allItems.map((it) => [it.id, it]));
+    for (const eqId of Object.values(hero.equipment)) {
+      if (!eqId) continue;
+      const eq = itemMap.get(eqId);
+      if (!eq || eq.slot === item.slot) continue;
+      const es = computeItemEffectiveStats(eq);
+      existingPatk += es.patk ?? 0;
+      existingMatk += es.matk ?? 0;
+    }
+    if (existingPatk > existingMatk + 10 && (s.patk ?? 0) > (s.matk ?? 0)) {
+      score *= 1.05;
+    } else if (existingMatk > existingPatk + 10 && (s.matk ?? 0) > (s.patk ?? 0)) {
+      score *= 1.05;
+    }
+  }
+
+  if (item.relicEffect) {
+    const relicBonus =
+      item.relicEffect.id === 'crit_heal' && (heroId === 'alin' || heroId === 'aurel')
+        ? 180
+        : item.relicEffect.id === 'kill_shield' && (heroId === 'boran' || heroId === 'aurel')
+          ? 180
+          : item.relicEffect.id === 'poison_extend' && (heroId === 'veyra' || heroId === 'morvane')
+            ? 180
+            : 140;
+    score += relicBonus;
+  }
+
+  return score;
+}
+
+export interface StatComparisonRow {
+  stat: keyof Omit<StatBlock, 'hp'>;
+  current: number;
+  incoming: number;
+  delta: number;
+  isPct: boolean;
+}
+
+const COMPARE_STAT_ORDER: (keyof Omit<StatBlock, 'hp'>)[] = [
+  'maxHp',
+  'patk',
+  'matk',
+  'def',
+  'spd',
+  'critChance',
+  'critDmg',
+  'dodgeChance',
+  'blockChance',
+  'healPower',
+  'effectRes',
+];
+
+const PCT_STATS = new Set<keyof Omit<StatBlock, 'hp'>>([
+  'critChance',
+  'critDmg',
+  'dodgeChance',
+  'blockChance',
+  'healPower',
+  'effectRes',
+]);
+
+export function compareEquipmentStats(
+  incoming: EquipmentItem,
+  current: EquipmentItem | null,
+): StatComparisonRow[] {
+  const incStats = computeItemEffectiveStats(incoming);
+  const curStats = current ? computeItemEffectiveStats(current) : {};
+  const rows: StatComparisonRow[] = [];
+
+  for (const stat of COMPARE_STAT_ORDER) {
+    const isPct = PCT_STATS.has(stat);
+    const incVal = incStats[stat] ?? 0;
+    const curVal = curStats[stat] ?? 0;
+    if (incVal === 0 && curVal === 0) continue;
+
+    const incomingRounded = isPct ? Number(incVal.toFixed(3)) : Math.round(incVal);
+    const currentRounded = isPct ? Number(curVal.toFixed(3)) : Math.round(curVal);
+    const delta = isPct
+      ? Number((incomingRounded - currentRounded).toFixed(3))
+      : incomingRounded - currentRounded;
+
+    rows.push({
+      stat,
+      current: currentRounded,
+      incoming: incomingRounded,
+      delta,
+      isPct,
+    });
+  }
+
+  return rows;
+}
+
+export function formatEquipStatValue(value: number, isPct: boolean): string {
+  if (isPct) {
+    const pct = value * 100;
+    return `${Number.isInteger(Number(pct.toFixed(1))) ? Math.round(pct) : pct.toFixed(1)}%`;
+  }
+  return `${Math.round(value)}`;
+}
+

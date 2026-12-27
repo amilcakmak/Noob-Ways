@@ -212,6 +212,8 @@ export interface EquipmentItem {
   rune: RuneItem | null;
   sellValue: number;
   createdAt: number;
+  locked?: boolean;
+  protected?: boolean;
 }
 
 export interface PetDefinition {
@@ -389,6 +391,22 @@ export interface EconomyState {
   totalGoldEarned: number;
 }
 
+export interface AutoSellRules {
+  rarities: Record<Rarity, boolean>;
+  allowHighRarity: boolean; // epic+ protected by default
+  allowUniqueOrRelic: boolean; // relicEffect items protected by default
+  allowLockedOrProtected: boolean; // locked/protected items protected by default
+}
+
+export type LootSource = 'dungeon' | 'pvp' | 'offline' | 'debug';
+
+export interface PendingLootEntry {
+  id: string;
+  item: EquipmentItem;
+  source: LootSource;
+  droppedAt: number;
+}
+
 export interface InventoryState {
   capacity: number; // starts 8, +15 at profile lvl 5, upgrades up to 64
   level5BonusGranted: boolean;
@@ -396,6 +414,9 @@ export interface InventoryState {
   runes: RuneItem[];
   overflowQueue: EquipmentItem[];
   autoSellRarities: Record<Rarity, boolean>;
+  autoSellEnabled?: boolean;
+  autoSellRules?: AutoSellRules;
+  pendingLootQueue?: PendingLootEntry[];
 }
 
 export interface PvPState {

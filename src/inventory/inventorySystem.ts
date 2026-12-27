@@ -1,31 +1,81 @@
 import {BALANCE, RARITY_ORDER, inventoryUpgradeCost} from '../config/balance';
+import {HERO_IDS} from '../config/heroes';
 import type {
+  AutoSellRules,
   EquipSlot,
   EquipmentItem,
+  GameSaveData,
   HeroId,
   HeroState,
   InventoryState,
+  LootSource,
+  PendingLootEntry,
   Rarity,
+  RuneItem,
 } from '../core/types';
-import {getHeroEquipmentScore} from '../heroes/heroSystem';
+import {
+  getHeroClassEquipmentScore,
+  getHeroEquipmentScore,
+  isEquipmentCompatibleWithHero,
+} from '../heroes/heroSystem';
+
+export const HIGH_RARITIES: Rarity[] = ['epic', 'legendary', 'mythic', 'divine', 'relic'];
+export const MAX_PENDING_LOOT_QUEUE = 40;
+
+export function isHighRarity(rarity: Rarity): boolean {
+  return HIGH_RARITIES.includes(rarity);
+}
+
+export function createDefaultAutoSellRarities(): Record<Rarity, boolean> {
+  return {
+    common: false,
+    uncommon: false,
+    rare: false,
+    epic: false,
+    legendary: false,
+    mythic: false,
+    divine: false,
+    relic: false,
+  };
+}
+
+export function createDefaultAutoSellRules(): AutoSellRules {
+  return {
+    rarities: createDefaultAutoSellRarities(),
+    allowHighRarity: false,
+    allowUniqueOrRelic: false,
+    allowLockedOrProtected: false,
+  };
+}
+
+export function getResolvedAutoSellRules(inv: InventoryState): AutoSellRules {
+  const defaults = createDefaultAutoSellRules();
+  if (!inv.autoSellRules) {
+    return {
+      ...defaults,
+      rarities: {...defaults.rarities, ...inv.autoSellRarities},
+    };
+  }
+  return {
+    rarities: {...defaults.rarities, ...inv.autoSellRarities, ...inv.autoSellRules.rarities},
+    allowHighRarity: Boolean(inv.autoSellRules.allowHighRarity),
+    allowUniqueOrRelic: Boolean(inv.autoSellRules.allowUniqueOrRelic),
+    allowLockedOrProtected: Boolean(inv.autoSellRules.allowLockedOrProtected),
+  };
+}
 
 export function createInitialInventory(): InventoryState {
+  const rarities = createDefaultAutoSellRarities();
   return {
     capacity: BALANCE.startingInventoryCapacity,
     level5BonusGranted: false,
     items: [],
     runes: [],
     overflowQueue: [],
-    autoSellRarities: {
-      common: false,
-      uncommon: false,
-      rare: false,
-      epic: false,
-      legendary: false,
-      mythic: false,
-      divine: false,
-      relic: false,
-    },
+    autoSellRarities: rarities,
+    autoSellEnabled: false,
+    autoSellRules: createDefaultAutoSellRules(),
+    pendingLootQueue: [],
   };
 }
 
@@ -42,6 +92,163 @@ export function getEquippedItemIds(heroes: Record<HeroId, HeroState>): Set<strin
 export function getUnequippedItems(inv: InventoryState, heroes: Record<HeroId, HeroState>): EquipmentItem[] {
   const eq = getEquippedItemIds(heroes);
   return inv.items.filter((it) => !eq.has(it.id));
+}
+
+export function isItemProtected(item: EquipmentItem): boolean {
+  return Boolean(item.locked || item.protected);
+}
+
+export function shouldAutoSellItem(item: EquipmentItem, inv: InventoryState): boolean {
+  if (!inv.autoSellEnabled) return false;
+  const rules = getResolvedAutoSellRules(inv);
+  if (!rules.rarities[item.rarity]) return false;
+  if (isItemProtected(item) && !rules.allowLockedOrProtected) return false;
+  if (item.relicEffect && !rules.allowUniqueOrRelic) return false;
+  if (isHighRarity(item.rarity) && !rules.allowHighRarity) return false;
+  return true;
+}
+
+export function enqueuePendingLoot(
+  inv: InventoryState,
+  incoming: EquipmentItem[],
+  source: LootSource,
+  now = Date.now(),
+): {inventory: InventoryState; enqueued: PendingLootEntry[]} {
+  if (incoming.length === 0) {
+    return {inventory: inv, enqueued: []};
+  }
+  const existingQueue = inv.pendingLootQueue ?? [];
+  const seenIds = new Set<string>([
+    ...inv.items.map((i) => i.id),
+    ...inv.overflowQueue.map((i) => i.id),
+    ...existingQueue.map((e) => e.item.id),
+  ]);
+
+  const enqueued: PendingLootEntry[] = [];
+  for (const item of incoming) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    enqueued.push({
+      id: item.id,
+      item,
+      source,
+      droppedAt: now,
+    });
+  }
+
+  if (enqueued.length === 0) {
+    return {inventory: inv, enqueued: []};
+  }
+
+  // Keep queue bounded without silently deleting items: extras move safely into vault items
+  const combined = [...existingQueue, ...enqueued];
+  const keepQueue = combined.slice(0, MAX_PENDING_LOOT_QUEUE);
+  const spillToVault = combined.slice(MAX_PENDING_LOOT_QUEUE).map((e) => e.item);
+
+  return {
+    inventory: {
+      ...inv,
+      items: spillToVault.length > 0 ? [...inv.items, ...spillToVault] : inv.items,
+      pendingLootQueue: keepQueue,
+    },
+    enqueued,
+  };
+}
+
+export type AutoLootDecision =
+  | {
+      action: 'equip';
+      heroId: HeroId;
+      scoreDelta: number;
+      currentItem: EquipmentItem | null;
+      reason: 'upgrade_party' | 'upgrade_bench' | 'empty_slot';
+    }
+  | {action: 'sell'; heroId: HeroId; gold: number; reason: 'auto_sell_filter'}
+  | {action: 'vault'; heroId: HeroId; reason: 'protected' | 'no_upgrade'};
+
+export function evaluateAutoLootDecision(
+  item: EquipmentItem,
+  save: GameSaveData,
+): AutoLootDecision {
+  const itemMap = new Map(save.inventory.items.map((it) => [it.id, it]));
+  const partyIds = save.party.filter((id) => save.heroes[id]?.unlocked);
+  const otherUnlockedIds = HERO_IDS.filter(
+    (id) => save.heroes[id]?.unlocked && !partyIds.includes(id),
+  );
+  const orderedHeroes = [...partyIds, ...otherUnlockedIds];
+  const fallbackHeroId: HeroId = partyIds[0] ?? otherUnlockedIds[0] ?? 'demirkan';
+
+  let bestEquip: {
+    heroId: HeroId;
+    scoreDelta: number;
+    currentItem: EquipmentItem | null;
+    reason: 'upgrade_party' | 'upgrade_bench' | 'empty_slot';
+  } | null = null;
+
+  // 1) First compare strictly across active battlefield heroes (party)
+  for (const hid of partyIds) {
+    const hero = save.heroes[hid];
+    if (!hero || !isEquipmentCompatibleWithHero(item, hero)) continue;
+    const curId = hero.equipment[item.slot];
+    const curItem = curId ? itemMap.get(curId) ?? null : null;
+    const incScore = getHeroClassEquipmentScore(item, hid, hero, save.inventory.items);
+    const curScore = curItem
+      ? getHeroClassEquipmentScore(curItem, hid, hero, save.inventory.items)
+      : 0;
+    const delta = curItem ? incScore - curScore : incScore;
+    if (delta > 0.5) {
+      const reason = curItem ? 'upgrade_party' : 'empty_slot';
+      if (!bestEquip || delta > bestEquip.scoreDelta) {
+        bestEquip = {heroId: hid, scoreDelta: delta, currentItem: curItem, reason};
+      }
+    }
+  }
+
+  // 2) If no active battlefield hero gets an upgrade, check unlocked bench heroes
+  if (!bestEquip) {
+    for (const hid of otherUnlockedIds) {
+      const hero = save.heroes[hid];
+      if (!hero || !isEquipmentCompatibleWithHero(item, hero)) continue;
+      const curId = hero.equipment[item.slot];
+      const curItem = curId ? itemMap.get(curId) ?? null : null;
+      const incScore = getHeroClassEquipmentScore(item, hid, hero, save.inventory.items);
+      const curScore = curItem
+        ? getHeroClassEquipmentScore(curItem, hid, hero, save.inventory.items)
+        : 0;
+      const delta = curItem ? incScore - curScore : incScore;
+      if (delta > 0.5) {
+        const reason = curItem ? 'upgrade_bench' : 'empty_slot';
+        if (!bestEquip || delta > bestEquip.scoreDelta) {
+          bestEquip = {heroId: hid, scoreDelta: delta, currentItem: curItem, reason};
+        }
+      }
+    }
+  }
+
+  if (bestEquip) {
+    return {
+      action: 'equip',
+      ...bestEquip,
+    };
+  }
+
+  // 3) Only AFTER auto-equip evaluation completes, check auto-sell rules
+  if (shouldAutoSellItem(item, save.inventory)) {
+    return {
+      action: 'sell',
+      heroId: orderedHeroes[0] ?? fallbackHeroId,
+      gold: item.sellValue,
+      reason: 'auto_sell_filter',
+    };
+  }
+
+  return {
+    action: 'vault',
+    heroId: orderedHeroes[0] ?? fallbackHeroId,
+    reason: isItemProtected(item) || isHighRarity(item.rarity) || Boolean(item.relicEffect)
+      ? 'protected'
+      : 'no_upgrade',
+  };
 }
 
 export function addItemsWithOverflowAndAutoSell(
@@ -64,9 +271,17 @@ export function addItemsWithOverflowAndAutoSell(
 
   const equippedIds = getEquippedItemIds(heroes);
   const bagCount = () => items.filter((i) => !equippedIds.has(i.id)).length;
+  const rules = getResolvedAutoSellRules(inv);
 
   for (const item of incoming) {
-    if (inv.autoSellRarities[item.rarity]) {
+    // Legacy compatibility: when autoSellEnabled is explicitly false, respect rules strictly.
+    // When autoSellEnabled is undefined (old test fixtures calling addItemsWithOverflowAndAutoSell directly),
+    // honor autoSellRarities while still guarding protected/locked items.
+    const shouldSell = inv.autoSellEnabled === undefined
+      ? Boolean(rules.rarities[item.rarity]) && !isItemProtected(item)
+      : shouldAutoSellItem(item, inv);
+
+    if (shouldSell) {
       autoSoldCount += 1;
       autoSoldGold += item.sellValue;
       continue;
@@ -88,6 +303,49 @@ export function addItemsWithOverflowAndAutoSell(
     autoSoldGold,
     overflowed,
   };
+}
+
+export interface StackedRuneGroup {
+  key: string;
+  stat: RuneItem['stat'];
+  tier: number;
+  value: number;
+  name: string;
+  count: number;
+  ids: string[];
+  sample: RuneItem;
+}
+
+export function stackRunesByKind(runes: RuneItem[]): StackedRuneGroup[] {
+  const map = new Map<string, StackedRuneGroup>();
+  for (const rune of runes) {
+    const key = `${rune.stat}_T${rune.tier}_${rune.value}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.ids.push(rune.id);
+    } else {
+      map.set(key, {
+        key,
+        stat: rune.stat,
+        tier: rune.tier,
+        value: rune.value,
+        name: rune.name,
+        count: 1,
+        ids: [rune.id],
+        sample: rune,
+      });
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.tier - a.tier || a.stat.localeCompare(b.stat),
+  );
+}
+
+export function getHeroShardStacks(heroes: Record<HeroId, HeroState>): {heroId: HeroId; count: number}[] {
+  return HERO_IDS
+    .map((heroId) => ({heroId, count: heroes[heroId]?.shards ?? 0}))
+    .filter((entry) => entry.count > 0);
 }
 
 export function grantLevel5CapacityIfEligible(inv: InventoryState, profileLevel: number): InventoryState {

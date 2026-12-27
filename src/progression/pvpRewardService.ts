@@ -4,7 +4,10 @@ import {SeededRng} from '../core/rng';
 import type {GameSaveData, PvPRewardCard, Rarity} from '../core/types';
 import {addCurrency} from '../economy/economy';
 import {generateEquipment} from '../equipment/equipmentSystem';
-import {addItemsWithOverflowAndAutoSell} from '../inventory/inventorySystem';
+import {
+  addItemsWithOverflowAndAutoSell,
+  enqueuePendingLoot,
+} from '../inventory/inventorySystem';
 import {advancePvPOnVictory, markPvPChestOpened} from './pvpSystem';
 
 export const PVP_MAX_REWARD_CARDS = 3;
@@ -134,6 +137,7 @@ export function claimPvPAdventureRewardsOnce(
   encounter: number,
   cards: PvPRewardCard[],
   enemiesDefeated = 15,
+  opts?: {routeToLootDeck?: boolean},
 ): PvPClaimResult {
   const existingIds = save.pvp.claimedRunIds ?? [];
   if (existingIds.includes(runId)) {
@@ -163,11 +167,15 @@ export function claimPvPAdventureRewardsOnce(
     } else if (card.kind === 'heroShards' && card.amount > 0) {
       econ = addCurrency(econ, 'heroShards', card.amount, `pvp_run_${runId}`);
     } else if (card.kind === 'equipment' && card.item) {
-      const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
-      inv = lootRes.inventory;
-      if (lootRes.autoSoldGold > 0) {
-        autoSoldGold += lootRes.autoSoldGold;
-        econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_autosell_${runId}`);
+      if (opts?.routeToLootDeck) {
+        inv = enqueuePendingLoot(inv, [card.item], 'pvp').inventory;
+      } else {
+        const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
+        inv = lootRes.inventory;
+        if (lootRes.autoSoldGold > 0) {
+          autoSoldGold += lootRes.autoSoldGold;
+          econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_autosell_${runId}`);
+        }
       }
     }
   }
@@ -204,6 +212,7 @@ export function claimPvPMilestoneChestOnce(
   runId: string,
   cards: PvPRewardCard[],
   now = Date.now(),
+  opts?: {routeToLootDeck?: boolean},
 ): PvPClaimResult {
   const existingIds = save.pvp.claimedRunIds ?? [];
   if (existingIds.includes(runId)) {
@@ -233,11 +242,15 @@ export function claimPvPMilestoneChestOnce(
     } else if (card.kind === 'heroShards' && card.amount > 0) {
       econ = addCurrency(econ, 'heroShards', card.amount, `pvp_chest_${runId}`);
     } else if (card.kind === 'equipment' && card.item) {
-      const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
-      inv = lootRes.inventory;
-      if (lootRes.autoSoldGold > 0) {
-        autoSoldGold += lootRes.autoSoldGold;
-        econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_chest_autosell_${runId}`);
+      if (opts?.routeToLootDeck) {
+        inv = enqueuePendingLoot(inv, [card.item], 'pvp', now).inventory;
+      } else {
+        const lootRes = addItemsWithOverflowAndAutoSell(inv, save.heroes, [card.item]);
+        inv = lootRes.inventory;
+        if (lootRes.autoSoldGold > 0) {
+          autoSoldGold += lootRes.autoSoldGold;
+          econ = addCurrency(econ, 'gold', lootRes.autoSoldGold, `pvp_chest_autosell_${runId}`);
+        }
       }
     }
   }

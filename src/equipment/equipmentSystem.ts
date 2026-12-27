@@ -24,7 +24,7 @@ import type {
   StatBlock,
 } from '../core/types';
 import {createUid} from '../core/utils';
-import {getHeroEquipmentScore} from '../heroes/heroSystem';
+import {getHeroClassEquipmentScore} from '../heroes/heroSystem';
 
 export function rollEquipmentRarity(rng: SeededRng, floor: number, isBoss = false): Rarity {
   const boost = Math.min(3.5, Math.floor(floor / 10) * 0.28 + (isBoss ? 1.1 : 0));
@@ -182,16 +182,16 @@ export function findBestAutoEquipForHero(
     );
     if (candidates.length === 0) continue;
     let best = candidates[0];
-    let bestScore = getHeroEquipmentScore(best);
+    let bestScore = getHeroClassEquipmentScore(best, hero.id, hero, allItems);
     for (let i = 1; i < candidates.length; i++) {
-      const sc = getHeroEquipmentScore(candidates[i]);
+      const sc = getHeroClassEquipmentScore(candidates[i], hero.id, hero, allItems);
       if (sc > bestScore) {
         best = candidates[i];
         bestScore = sc;
       }
     }
     const curItem = next[slot] ? allItems.find((i) => i.id === next[slot]) : null;
-    const curScore = curItem ? getHeroEquipmentScore(curItem) : -1;
+    const curScore = curItem ? getHeroClassEquipmentScore(curItem, hero.id, hero, allItems) : -1;
     if (bestScore > curScore) {
       next[slot] = best.id;
     }

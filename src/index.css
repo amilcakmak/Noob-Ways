@@ -391,3 +391,72 @@
     radial-gradient(circle at 80% 80%, rgba(111, 79, 168, 0.1), transparent 45%),
     linear-gradient(160deg, #e7e0d2 0%, #d4cab7 55%, #cfc5b1 100%);
 }
+
+/* Loot Card Deck Entrance & Auto-Equip Progress */
+@keyframes nwLootCardEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.nw-loot-enter {
+  animation: nwLootCardEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes nwLootProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.nw-loot-progress {
+  transform-origin: left center;
+  animation: nwLootProgress 1150ms linear forwards;
+}
+
+/* Futuristic Slotted Energy Vault Cell */
+.nw-vault-cell {
+  position: relative;
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 42%),
+    var(--nw-bg-elevated);
+  border: 1px solid var(--nw-border);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nw-vault-cell:hover {
+  transform: translateY(-1px);
+}
+
+.nw-vault-cell:active {
+  transform: scale(0.96);
+}
+
+/* Angled ribbon header & boss-bar-inspired dark translucent loot card */
+.nw-loot-ribbon {
+  clip-path: polygon(14px 0%, calc(100% - 14px) 0%, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0% 50%);
+  background: linear-gradient(180deg, #e11d48 0%, #be123c 100%);
+  box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38);
+}
+
+.nw-loot-glass {
+  background: linear-gradient(180deg, rgba(12, 9, 20, 0.93) 0%, rgba(6, 5, 11, 0.95) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nw-loot-enter,
+  .nw-loot-progress {
+    animation: none;
+  }
+  .nw-vault-cell {
+    transition: none;
+  }
+}
