@@ -2,8 +2,10 @@ import React from 'react';
 import {Clock, Coins, Sparkles} from 'lucide-react';
 import {BALANCE} from '../../config/balance';
 import {formatCompact, formatDuration} from '../../core/utils';
+import {getActivePetBonuses} from '../../heroes/heroSystem';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
+import {getAccountRuneTreeBonuses} from '../../progression/runeTreeSystem';
 import {Modal} from '../components/Modal';
 
 export const OfflineRewardModal: React.FC<{engine: ReturnType<typeof useGameEngine>}> = ({engine}) => {
@@ -11,6 +13,15 @@ export const OfflineRewardModal: React.FC<{engine: ReturnType<typeof useGameEngi
   const lang = save.settings.language;
   const pending = save.offline.pending;
   if (!pending || pending.claimed) return null;
+
+  const pet = getActivePetBonuses(save);
+  const runeTree = getAccountRuneTreeBonuses(save);
+  const prestigeGold = Math.max(0, save.prestige.level) * BALANCE.prestigeGoldBonusPerLevel;
+  const offlinePct = pet.offlinePct + runeTree.offlinePct;
+  const goldBonusPct = Math.round((pet.goldPct + runeTree.goldPct + prestigeGold) * 100);
+  const xpBonusPct = Math.round((pet.xpPct + runeTree.xpPct) * 100);
+  const offlineMultPct = Math.round(offlinePct * 100);
+  const effectiveGoldMult = ((1 + pet.goldPct + runeTree.goldPct + prestigeGold) * (1 + offlinePct));
 
   return (
     <Modal
@@ -32,23 +43,36 @@ export const OfflineRewardModal: React.FC<{engine: ReturnType<typeof useGameEngi
           <span className="font-mono-num font-semibold" style={{color: 'var(--nw-accent)'}}>Floor {pending.floorBasis}</span>
         </div>
 
-        <div className="nw-panel-elevated rounded-lg p-3 grid grid-cols-2 gap-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <Coins className="w-3.5 h-3.5 text-yellow-400" />
-            <span className="font-mono-num font-semibold">+{formatCompact(pending.gold)} {t(lang, 'cur_gold')}</span>
+        <div className="nw-panel-elevated rounded-lg p-3 space-y-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-1.5">
+              <Coins className="w-4 h-4 text-yellow-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-mono-num font-bold text-sm leading-tight">+{formatCompact(pending.gold)}</div>
+                <div className="text-[10px]" style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'cur_gold')}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-mono-num font-bold text-sm leading-tight">+{formatCompact(pending.xp)}</div>
+                <div className="text-[10px]" style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'xp_label')}</div>
+              </div>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span className="font-mono-num font-semibold">+{formatCompact(pending.xp)} {t(lang, 'xp_label')}</span>
-          </div>
-          <div>+{pending.runeStones} {t(lang, 'cur_runeStones')}</div>
-          <div>+{pending.heroShards} {t(lang, 'cur_heroShards')}</div>
-          <div className="col-span-2" style={{color: 'var(--nw-text-muted)'}}>
-            Items dropped: {pending.items.length}
+
+          <div
+            className="border-t pt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-num"
+            style={{borderColor: 'var(--nw-border)', color: 'var(--nw-text-muted)'}}
+          >
+            <span>{t(lang, 'offline_bonus_total')}: {effectiveGoldMult.toFixed(2)}×</span>
+            {goldBonusPct > 0 && <span>· {t(lang, 'cur_gold')} +{goldBonusPct}%</span>}
+            {xpBonusPct > 0 && <span>· {t(lang, 'xp_label')} +{xpBonusPct}%</span>}
+            {offlineMultPct > 0 && <span>· {t(lang, 'offline_bonus_yield')} +{offlineMultPct}%</span>}
           </div>
         </div>
 
-        <p className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+        <p className="text-[11px] leading-relaxed" style={{color: 'var(--nw-text-muted)'}}>
           {t(lang, 'offline_no_floor_advance')}
         </p>
 

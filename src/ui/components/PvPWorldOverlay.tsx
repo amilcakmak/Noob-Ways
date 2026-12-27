@@ -231,10 +231,11 @@ export const PvPWorldOverlay: React.FC<{engine: ReturnType<typeof useGameEngine>
         <div className="relative flex-1 min-h-0 overflow-hidden">
           <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-          {/* Projected 3D HP bars with crisp numeric HP */}
-          {labels.map((l) => (
-            <UnitHealthBar key={l.uid} label={l} lang={lang} />
-          ))}
+          {/* Minimal projected 3D overhead HP & shield bars */}
+          {save.settings.showUnitHealthBars !== false &&
+            labels.map((l) => (
+              <UnitHealthBar key={l.uid} label={l} lang={lang} />
+            ))}
 
           {/* Floating damage / crit numbers */}
           {floats.map((f) => (

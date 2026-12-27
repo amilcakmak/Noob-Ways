@@ -12,8 +12,10 @@ import type {
   PendingLootEntry,
   Rarity,
   RuneItem,
+  StatBlock,
 } from '../core/types';
 import {
+  compareEquipmentStats,
   getHeroClassEquipmentScore,
   getHeroEquipmentScore,
   isEquipmentCompatibleWithHero,
@@ -76,6 +78,12 @@ export function createInitialInventory(): InventoryState {
     autoSellEnabled: false,
     autoSellRules: createDefaultAutoSellRules(),
     pendingLootQueue: [],
+    cube: {
+      level: 1,
+      xp: 0,
+      totalSmelted: 0,
+      totalSynthesized: 0,
+    },
   };
 }
 
@@ -162,9 +170,24 @@ export type AutoLootDecision =
       scoreDelta: number;
       currentItem: EquipmentItem | null;
       reason: 'upgrade_party' | 'upgrade_bench' | 'empty_slot';
+      topStatKeys: (keyof Omit<StatBlock, 'hp'>)[];
     }
   | {action: 'sell'; heroId: HeroId; gold: number; reason: 'auto_sell_filter'}
   | {action: 'vault'; heroId: HeroId; reason: 'protected' | 'no_upgrade'};
+
+function getTopContributingStatKeys(
+  incoming: EquipmentItem,
+  current: EquipmentItem | null,
+): (keyof Omit<StatBlock, 'hp'>)[] {
+  const rows = compareEquipmentStats(incoming, current);
+  const positives = rows
+    .filter((r) => r.delta > 0)
+    .sort((a, b) => (b.isPct ? b.delta * 1000 : b.delta) - (a.isPct ? a.delta * 1000 : a.delta))
+    .slice(0, 2)
+    .map((r) => r.stat);
+  if (positives.length > 0) return positives;
+  return rows.slice(0, 2).map((r) => r.stat);
+}
 
 export function evaluateAutoLootDecision(
   item: EquipmentItem,
@@ -229,6 +252,7 @@ export function evaluateAutoLootDecision(
     return {
       action: 'equip',
       ...bestEquip,
+      topStatKeys: getTopContributingStatKeys(item, bestEquip.currentItem),
     };
   }
 

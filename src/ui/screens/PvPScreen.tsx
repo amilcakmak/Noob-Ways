@@ -466,30 +466,81 @@ export const PvPScreen: React.FC<{engine: ReturnType<typeof useGameEngine>}> = (
         )}
       </Modal>
 
-      {/* Prestige Confirmation Modal */}
+      {/* Prestige Preview & Confirmation Modal */}
       <Modal
         open={confirmPrestige}
         title={t(lang, 'prestige_title')}
         onClose={() => setConfirmPrestige(false)}
       >
-        <div className="space-y-3 text-xs">
-          <p>{t(lang, 'prestige_confirm_msg')}</p>
-          <p style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'prestige_reset_info')}</p>
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => setConfirmPrestige(false)} className="nw-btn-secondary py-2 rounded-lg">
-              {t(lang, 'cancel')}
-            </button>
-            <button
-              onClick={() => {
-                engine.executePrestige();
-                setConfirmPrestige(false);
-              }}
-              className="nw-btn-primary py-2 rounded-lg"
-            >
-              {t(lang, 'confirm')}
-            </button>
-          </div>
-        </div>
+        {(() => {
+          const nextLevel = save.prestige.level + 1;
+          const gemReward = 250 + nextLevel * 50;
+          const unlocksSpeed = nextLevel === 1 ? '3×' : nextLevel === 2 ? '4×' : null;
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-2">
+                <div className="nw-panel-elevated rounded-lg p-2.5 space-y-1 border" style={{borderColor: 'var(--nw-danger)'}}>
+                  <div className="font-semibold" style={{color: 'var(--nw-danger)'}}>
+                    {t(lang, 'prestige_preview_reset')}
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    • {t(lang, 'prestige_reset_list_pvp')}
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    • {t(lang, 'prestige_reset_list_chests')}
+                  </div>
+                </div>
+
+                <div className="nw-panel-elevated rounded-lg p-2.5 space-y-1 border" style={{borderColor: 'var(--nw-heal)'}}>
+                  <div className="font-semibold" style={{color: 'var(--nw-heal)'}}>
+                    {t(lang, 'prestige_preview_kept')}
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    • {t(lang, 'prestige_kept_list_heroes')}
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    • {t(lang, 'prestige_kept_list_gear')}
+                  </div>
+                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                    • {t(lang, 'prestige_kept_list_dungeon')}
+                  </div>
+                </div>
+
+                <div className="nw-panel-elevated rounded-lg p-2.5 space-y-1 border" style={{borderColor: 'var(--nw-accent)'}}>
+                  <div className="font-semibold" style={{color: 'var(--nw-accent)'}}>
+                    {t(lang, 'prestige_preview_gains')} (P{nextLevel})
+                  </div>
+                  <div className="font-mono-num text-[11px] flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>+{gemReward} 💎</span>
+                    <span>+20 {t(lang, 'cur_heroShards')}</span>
+                    <span>+%10 ATK / +%10 Gold</span>
+                    {unlocksSpeed && <span style={{color: 'var(--nw-heal)'}}>+{unlocksSpeed} Speed</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmPrestige(false)}
+                  className="nw-btn-secondary min-h-[40px] py-2 rounded-lg"
+                >
+                  {t(lang, 'cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    engine.executePrestige();
+                    setConfirmPrestige(false);
+                  }}
+                  className="nw-btn-primary min-h-[40px] py-2 rounded-lg"
+                >
+                  {t(lang, 'confirm')}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

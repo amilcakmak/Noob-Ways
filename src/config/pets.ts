@@ -20,6 +20,7 @@ export const PET_DEFINITIONS: PetDefinition[] = [
     bonuses: {atkPct: 0.07, goldPct: 0.1},
     baseCost: 420,
     unlockCostGems: 100,
+    unlockGoal: {enemyType: 'goblin', targetKills: 30},
   },
   {
     id: 'quartz_owl',
@@ -30,6 +31,7 @@ export const PET_DEFINITIONS: PetDefinition[] = [
     bonuses: {defPct: 0.1, offlinePct: 0.15},
     baseCost: 700,
     unlockCostGems: 220,
+    unlockGoal: {enemyType: 'skeleton', targetKills: 45},
   },
   {
     id: 'void_raven',
@@ -40,6 +42,7 @@ export const PET_DEFINITIONS: PetDefinition[] = [
     bonuses: {atkPct: 0.12, xpPct: 0.14, goldPct: 0.12},
     baseCost: 1100,
     unlockCostGems: 380,
+    unlockGoal: {enemyType: 'dark_mage', targetKills: 35},
   },
   {
     id: 'sun_drake',
@@ -50,6 +53,7 @@ export const PET_DEFINITIONS: PetDefinition[] = [
     bonuses: {atkPct: 0.16, hpPct: 0.16, offlinePct: 0.2},
     baseCost: 1650,
     unlockCostGems: 620,
+    unlockGoal: {enemyType: 'boss', targetKills: 12},
   },
 ];
 

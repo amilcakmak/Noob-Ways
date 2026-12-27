@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {Castle, Maximize2, Menu, ScrollText, Shield, Swords, Users, X} from 'lucide-react';
 import type {HeroId, QuestCategory} from '../core/types';
 import {useGameEngine} from '../hooks/useGameEngine';
@@ -24,7 +24,7 @@ type TabId = 'dungeon' | 'heroes' | 'equipment' | 'pvp' | 'more';
 export const AppShell: React.FC = () => {
   const engine = useGameEngine();
   const [tab, setTab] = useState<TabId>('dungeon');
-  const [moreSection, setMoreSection] = useState<MoreSection>('quests');
+  const [moreSection, setMoreSection] = useState<MoreSection>('overview');
   const [questCat, setQuestCat] = useState<QuestCategory>('main');
   const [questsFloatingOpen, setQuestsFloatingOpen] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<HeroId | null>(null);
@@ -33,6 +33,25 @@ export const AppShell: React.FC = () => {
   const isQuartz = save.settings.theme === 'quartz';
   const claimableQuests = getClaimableQuestCount(save);
   const pendingLootCount = save.inventory.pendingLootQueue?.length ?? 0;
+  const tutorialActive =
+    !save.profile.tutorialCompleted &&
+    save.profile.tutorialStep >= 0 &&
+    save.profile.tutorialStep < 5;
+  const offlinePending = Boolean(save.offline.pending && !save.offline.pending.claimed);
+  const canShowLootDeck =
+    tab === 'dungeon' &&
+    !engine.pvpAdventure &&
+    !engine.pvpChestModal &&
+    !questsFloatingOpen &&
+    !tutorialActive &&
+    !offlinePending &&
+    !engine.rewardedPrompt;
+  const isLootDeckVisible = canShowLootDeck && pendingLootCount > 0;
+  const {setLootDeckVisible} = engine;
+
+  useEffect(() => {
+    setLootDeckVisible(isLootDeckVisible);
+  }, [setLootDeckVisible, isLootDeckVisible]);
 
   const handleSelectTab = (next: TabId) => {
     if (next !== 'dungeon') {
@@ -40,6 +59,9 @@ export const AppShell: React.FC = () => {
     }
     if (next !== 'heroes') {
       setSelectedHeroId(null);
+    }
+    if (next === 'more') {
+      setMoreSection('overview');
     }
     setTab(next);
   };
@@ -78,10 +100,21 @@ export const AppShell: React.FC = () => {
     );
   }
 
-  const navItems: {id: TabId; labelKey: string; icon: React.ComponentType<{className?: string}>; dot?: boolean}[] = [
-    {id: 'dungeon', labelKey: 'nav_dungeon', icon: Castle},
+  const navItems: {
+    id: TabId;
+    labelKey: string;
+    icon: React.ComponentType<{className?: string}>;
+    dot?: boolean;
+    badgeCount?: number;
+  }[] = [
+    {
+      id: 'dungeon',
+      labelKey: 'nav_dungeon',
+      icon: Castle,
+      badgeCount: pendingLootCount > 0 ? pendingLootCount : undefined,
+    },
     {id: 'heroes', labelKey: 'nav_heroes', icon: Users, dot: save.heroBoxes > 0},
-    {id: 'equipment', labelKey: 'nav_equipment', icon: Shield, dot: save.inventory.overflowQueue.length > 0 || pendingLootCount > 0},
+    {id: 'equipment', labelKey: 'nav_equipment', icon: Shield, dot: save.inventory.overflowQueue.length > 0},
     {id: 'pvp', labelKey: 'nav_pvp', icon: Swords},
     {id: 'more', labelKey: 'nav_more', icon: Menu, dot: claimableQuests > 0},
   ];
@@ -119,7 +152,7 @@ export const AppShell: React.FC = () => {
           <div className={tab === 'dungeon' ? 'w-full h-full' : 'hidden'}>
             <DungeonViewport
               engine={engine}
-              paused={Boolean(engine.pvpAdventure) || pendingLootCount > 0}
+              paused={Boolean(engine.pvpAdventure) || isLootDeckVisible}
               questsOpen={questsFloatingOpen}
               onToggleQuests={() => setQuestsFloatingOpen((prev) => !prev)}
               onInspectHero={handleInspectHeroFromBattle}
@@ -245,23 +278,43 @@ export const AppShell: React.FC = () => {
             paddingBottom: 'env(safe-area-inset-bottom, 0px)',
           }}
         >
-          {navItems.map(({id, labelKey, icon: Icon, dot}) => {
+          {navItems.map(({id, labelKey, icon: Icon, dot, badgeCount}) => {
             const active = tab === id;
+            const badgeText = badgeCount !== undefined ? (badgeCount > 99 ? '99+' : String(badgeCount)) : null;
             return (
               <button
                 key={id}
                 onClick={() => handleSelectTab(id)}
-                className="relative h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
+                aria-label={
+                  badgeText
+                    ? `${t(lang, labelKey)} (${badgeText})`
+                    : t(lang, labelKey)
+                }
+                className="relative h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors duration-150"
                 style={{
                   backgroundColor: active ? 'var(--nw-magic-soft)' : 'transparent',
                   color: active ? 'var(--nw-accent)' : 'var(--nw-text-muted)',
                 }}
               >
-                <Icon className="w-5 h-5" />
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className="w-5 h-5" />
+                  {badgeText && (
+                    <span
+                      className="absolute -top-1.5 -right-3 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold leading-none tabular-nums flex items-center justify-center border"
+                      style={{
+                        backgroundColor: 'var(--nw-accent)',
+                        color: 'var(--nw-accent-text)',
+                        borderColor: 'var(--nw-bg-surface)',
+                      }}
+                    >
+                      {badgeText}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[10px] font-semibold whitespace-nowrap">
                   {t(lang, labelKey)}
                 </span>
-                {dot && (
+                {dot && !badgeText && (
                   <span
                     className="absolute top-2 right-4 w-2 h-2 rounded-full"
                     style={{backgroundColor: 'var(--nw-accent)'}}
@@ -316,8 +369,8 @@ export const AppShell: React.FC = () => {
       {/* Standalone 3D Milestone Chest Overlay (from bottom chest bar) */}
       {engine.pvpChestModal && <PvPChestOverlay engine={engine} />}
 
-      {/* Centralized Swipeable Loot Card Deck Overlay (pauses dungeon combat until resolved) */}
-      {!engine.pvpAdventure && !engine.pvpChestModal && pendingLootCount > 0 && (
+      {/* Centralized Swipeable Loot Card Deck Overlay (only visible during clean dungeon battle) */}
+      {isLootDeckVisible && (
         <LootCardDeckOverlay engine={engine} />
       )}
     </div>

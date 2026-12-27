@@ -232,6 +232,10 @@ export interface PetDefinition {
   };
   baseCost: number;
   unlockCostGems: number;
+  unlockGoal?: {
+    enemyType: EnemyType | 'any' | 'boss';
+    targetKills: number;
+  };
 }
 
 export interface PetState {
@@ -368,6 +372,16 @@ export interface CombatState {
   majorBossEncounter: boolean;
 }
 
+export interface FloorFarmRecord {
+  floor: number;
+  clears: number;
+  avgClearSec: number;
+  avgGold: number;
+  avgXp: number;
+  avgKills: number;
+  lastClearedAt: number;
+}
+
 export interface DungeonProgress {
   currentFloor: number;
   highestFloor: number;
@@ -407,6 +421,13 @@ export interface PendingLootEntry {
   droppedAt: number;
 }
 
+export interface CubeState {
+  level: number;
+  xp: number;
+  totalSmelted: number;
+  totalSynthesized: number;
+}
+
 export interface InventoryState {
   capacity: number; // starts 8, +15 at profile lvl 5, upgrades up to 64
   level5BonusGranted: boolean;
@@ -417,6 +438,7 @@ export interface InventoryState {
   autoSellEnabled?: boolean;
   autoSellRules?: AutoSellRules;
   pendingLootQueue?: PendingLootEntry[];
+  cube?: CubeState;
 }
 
 export interface PvPState {
@@ -634,6 +656,7 @@ export interface SettingsState {
   quality: GraphicsQuality;
   particlesEnabled: boolean;
   showDamageNumbers: boolean;
+  showUnitHealthBars?: boolean;
   showCombatLog: boolean;
   gameSpeed: 1 | 2 | 3 | 4;
   autoEquipFree: boolean;
@@ -661,8 +684,11 @@ export interface GameSaveData {
   heroes: Record<HeroId, HeroState>;
   heroBoxes: number;
   inventory: InventoryState;
+  runeTree?: Record<string, number>;
   pets: Record<string, PetState>;
   activePetId: string | null;
+  onlineEnemyKills?: Partial<Record<EnemyType | 'any' | 'boss', number>>;
+  farmStats?: Record<string, FloorFarmRecord>;
   pvp: PvPState;
   prestige: PrestigeState;
   clan: ClanState;

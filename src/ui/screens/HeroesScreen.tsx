@@ -8,6 +8,7 @@ import {formatCompact} from '../../core/utils';
 import {getHeroPower} from '../../heroes/heroSystem';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
+import {getAllUnlockedPetBonuses, getPetKillProgress} from '../../progression/petSystem';
 import {RARITY_COLORS} from '../../themes';
 import {HeroDetailView} from '../components/HeroDetailView';
 import {HeroPortrait} from '../components/HeroPortrait';
@@ -368,72 +369,148 @@ export const HeroesScreen: React.FC<Props> = ({
         </div>
       )}
 
-      {subTab === 'pets' && (
-        <div className="nw-scroll flex-1 p-3 space-y-2">
-          {PET_DEFINITIONS.map((pet) => {
-            const st = save.pets[pet.id];
-            const isActive = save.activePetId === pet.id;
-            const sc = petBonusScale(st?.level ?? 1);
-            const cost = petUpgradeCost(pet.baseCost, st?.level ?? 1);
-            const bonuses: string[] = [];
-            if (pet.bonuses.atkPct) bonuses.push(`+${Math.round(pet.bonuses.atkPct * sc * 100)}% ${t(lang, 'pet_bonus_atk')}`);
-            if (pet.bonuses.defPct) bonuses.push(`+${Math.round(pet.bonuses.defPct * sc * 100)}% ${t(lang, 'pet_bonus_def')}`);
-            if (pet.bonuses.hpPct) bonuses.push(`+${Math.round(pet.bonuses.hpPct * sc * 100)}% ${t(lang, 'pet_bonus_hp')}`);
-            if (pet.bonuses.goldPct) bonuses.push(`+${Math.round(pet.bonuses.goldPct * sc * 100)}% ${t(lang, 'pet_bonus_gold')}`);
-            if (pet.bonuses.xpPct) bonuses.push(`+${Math.round(pet.bonuses.xpPct * sc * 100)}% ${t(lang, 'pet_bonus_xp')}`);
-            if (pet.bonuses.offlinePct) bonuses.push(`+${Math.round(pet.bonuses.offlinePct * sc * 100)}% ${t(lang, 'pet_bonus_offline')}`);
+      {subTab === 'pets' && (() => {
+        const totalPetBonuses = getAllUnlockedPetBonuses(save.pets);
+        const unlockedPetsCount = PET_DEFINITIONS.filter((p) => save.pets[p.id]?.unlocked).length;
+        const summaryParts: string[] = [];
+        if (totalPetBonuses.atkPct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.atkPct * 100)}% ${t(lang, 'pet_bonus_atk')}`);
+        if (totalPetBonuses.defPct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.defPct * 100)}% ${t(lang, 'pet_bonus_def')}`);
+        if (totalPetBonuses.hpPct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.hpPct * 100)}% ${t(lang, 'pet_bonus_hp')}`);
+        if (totalPetBonuses.goldPct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.goldPct * 100)}% ${t(lang, 'pet_bonus_gold')}`);
+        if (totalPetBonuses.xpPct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.xpPct * 100)}% ${t(lang, 'pet_bonus_xp')}`);
+        if (totalPetBonuses.offlinePct > 0) summaryParts.push(`+${Math.round(totalPetBonuses.offlinePct * 100)}% ${t(lang, 'pet_bonus_offline')}`);
 
-            return (
-              <div key={pet.id} className="nw-panel rounded-xl p-3 flex items-center gap-3">
+        return (
+          <div className="nw-scroll flex-1 p-3 space-y-2.5">
+            {/* Permanent Passive Summary Card */}
+            <div className="nw-panel rounded-xl p-3 space-y-1.5" style={{borderColor: 'var(--nw-border-strong)'}}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-xs font-bold" style={{color: 'var(--nw-accent)'}}>
+                  {t(lang, 'pet_passive_title')}
+                </span>
+                <span className="font-mono-num text-[11px] font-bold" style={{color: 'var(--nw-heal)'}}>
+                  {unlockedPetsCount}/{PET_DEFINITIONS.length}
+                </span>
+              </div>
+              <div className="text-[11px] font-mono-num font-semibold" style={{color: 'var(--nw-text)'}}>
+                {summaryParts.length > 0 ? summaryParts.join(' · ') : '—'}
+              </div>
+              <div className="text-[10px]" style={{color: 'var(--nw-text-muted)'}}>
+                {t(lang, 'pet_passive_note')} {t(lang, 'pet_online_only_note')}
+              </div>
+            </div>
+
+            {PET_DEFINITIONS.map((pet) => {
+              const st = save.pets[pet.id];
+              const isCompanion = save.activePetId === pet.id;
+              const sc = petBonusScale(st?.level ?? 1);
+              const cost = petUpgradeCost(pet.baseCost, st?.level ?? 1);
+              const killProg = getPetKillProgress(pet, save.onlineEnemyKills);
+              const goalEnemyLabel = pet.unlockGoal
+                ? pet.unlockGoal.enemyType === 'boss'
+                  ? t(lang, 'pet_kill_boss')
+                  : pet.unlockGoal.enemyType === 'any'
+                    ? t(lang, 'pet_kill_any')
+                    : t(lang, `enemy_${pet.unlockGoal.enemyType}`)
+                : '';
+
+              const bonuses: string[] = [];
+              if (pet.bonuses.atkPct) bonuses.push(`+${Math.round(pet.bonuses.atkPct * sc * 100)}% ${t(lang, 'pet_bonus_atk')}`);
+              if (pet.bonuses.defPct) bonuses.push(`+${Math.round(pet.bonuses.defPct * sc * 100)}% ${t(lang, 'pet_bonus_def')}`);
+              if (pet.bonuses.hpPct) bonuses.push(`+${Math.round(pet.bonuses.hpPct * sc * 100)}% ${t(lang, 'pet_bonus_hp')}`);
+              if (pet.bonuses.goldPct) bonuses.push(`+${Math.round(pet.bonuses.goldPct * sc * 100)}% ${t(lang, 'pet_bonus_gold')}`);
+              if (pet.bonuses.xpPct) bonuses.push(`+${Math.round(pet.bonuses.xpPct * sc * 100)}% ${t(lang, 'pet_bonus_xp')}`);
+              if (pet.bonuses.offlinePct) bonuses.push(`+${Math.round(pet.bonuses.offlinePct * sc * 100)}% ${t(lang, 'pet_bonus_offline')}`);
+
+              return (
                 <div
-                  className="w-11 h-11 rounded-lg flex items-center justify-center shrink-0"
-                  style={{backgroundColor: pet.color, border: `2px solid ${pet.accent}`}}
+                  key={pet.id}
+                  className="nw-panel rounded-xl p-3 space-y-2"
+                  style={{borderColor: st?.unlocked ? `${pet.accent}66` : 'var(--nw-border)'}}
                 >
-                  <div className="w-4 h-4 rotate-45 rounded-sm" style={{backgroundColor: pet.accent}} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-display text-sm font-bold">{t(lang, pet.nameKey)}</span>
-                    <span className="text-[10px]" style={{color: RARITY_COLORS[pet.rarity]}}>
-                      {t(lang, `rar_${pet.rarity}`)}
-                    </span>
-                  </div>
-                  <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
-                    {st?.unlocked ? `Lv.${st.level} · ` : ''}{bonuses.join(' · ')}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1 shrink-0">
-                  {st?.unlocked ? (
-                    <>
-                      <button
-                        onClick={() => engine.selectOrUnlockPet(pet.id)}
-                        className={isActive ? 'nw-btn-primary px-2.5 py-1 rounded text-[11px]' : 'nw-btn-secondary px-2.5 py-1 rounded text-[11px]'}
-                      >
-                        {t(lang, isActive ? 'selected' : 'select')}
-                      </button>
-                      <button
-                        onClick={() => engine.upgradePet(pet.id)}
-                        disabled={save.economy.currencies.gold < cost}
-                        className="nw-btn-secondary px-2.5 py-1 rounded text-[10px] font-mono-num"
-                      >
-                        {formatCompact(cost)}g
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() => engine.selectOrUnlockPet(pet.id)}
-                      disabled={save.economy.currencies.gems < pet.unlockCostGems}
-                      className="nw-btn-primary px-2.5 py-1.5 rounded text-[11px] font-mono-num"
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="w-11 h-11 rounded-lg flex items-center justify-center shrink-0"
+                      style={{backgroundColor: pet.color, border: `2px solid ${pet.accent}`}}
                     >
-                      {pet.unlockCostGems}💎
-                    </button>
+                      <div className="w-4 h-4 rotate-45 rounded-sm" style={{backgroundColor: pet.accent}} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-display text-sm font-bold">{t(lang, pet.nameKey)}</span>
+                        <span className="text-[10px]" style={{color: RARITY_COLORS[pet.rarity]}}>
+                          {t(lang, `rar_${pet.rarity}`)}
+                        </span>
+                        {st?.unlocked && (
+                          <span
+                            className="text-[9px] font-bold px-1.5 py-0.5 rounded"
+                            style={{backgroundColor: 'rgba(52,211,153,0.16)', color: 'var(--nw-heal)'}}
+                          >
+                            {t(lang, 'pet_passive_active')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                        {st?.unlocked ? `Lv.${st.level} · ` : ''}{bonuses.join(' · ')}
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1 shrink-0">
+                      {st?.unlocked ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => engine.selectOrUnlockPet(pet.id)}
+                            className={isCompanion ? 'nw-btn-primary px-2.5 min-h-[34px] py-1 rounded text-[11px]' : 'nw-btn-secondary px-2.5 min-h-[34px] py-1 rounded text-[11px]'}
+                          >
+                            {t(lang, isCompanion ? 'pet_companion_selected' : 'pet_companion')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => engine.upgradePet(pet.id)}
+                            disabled={save.economy.currencies.gold < cost}
+                            className="nw-btn-secondary px-2.5 min-h-[32px] py-1 rounded text-[10px] font-mono-num"
+                          >
+                            {formatCompact(cost)}g
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => engine.selectOrUnlockPet(pet.id)}
+                          disabled={save.economy.currencies.gems < pet.unlockCostGems}
+                          className="nw-btn-primary px-2.5 min-h-[38px] py-1.5 rounded text-[11px] font-mono-num"
+                        >
+                          {pet.unlockCostGems}💎
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Online Kill Unlock Progress Bar for Locked Pets */}
+                  {!st?.unlocked && killProg && (
+                    <div className="pt-1.5 border-t space-y-1" style={{borderColor: 'var(--nw-border)'}}>
+                      <div className="flex items-center justify-between text-[10px] font-mono-num">
+                        <span style={{color: 'var(--nw-text-muted)'}}>
+                          {t(lang, 'pet_kill_goal')}: {goalEnemyLabel}
+                        </span>
+                        <span style={{color: 'var(--nw-accent)'}}>
+                          {killProg.current}/{killProg.target}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full overflow-hidden" style={{backgroundColor: 'var(--nw-bg-elevated)'}}>
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{width: `${killProg.pct}%`, backgroundColor: pet.accent}}
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        );
+      })()}
     </div>
   );
 };

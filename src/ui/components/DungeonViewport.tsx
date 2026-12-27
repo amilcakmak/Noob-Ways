@@ -219,8 +219,9 @@ export const DungeonViewport: React.FC<{
         {/* Stable isolated WebGL canvas container */}
         <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-        {/* Projected 3D HP & shield bars with crisp numeric HP */}
+        {/* Minimal projected 3D overhead HP & shield bars */}
         {!compactMode &&
+          save.settings.showUnitHealthBars !== false &&
           labels.map((l) => (
             <UnitHealthBar key={l.uid} label={l} lang={lang} />
           ))}

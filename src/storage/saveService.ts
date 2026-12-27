@@ -11,9 +11,12 @@ import {
   createInitialInventory,
 } from '../inventory/inventorySystem';
 import {createInitialClanState} from '../progression/clanSystem';
+import {sanitizeFarmStats} from '../progression/farmPlanner';
+import {sanitizeOnlineEnemyKills} from '../progression/petSystem';
 import {createInitialPrestigeState} from '../progression/prestigeSystem';
 import {createInitialPvPState, regeneratePvPAttempts, syncPvPChestCooldown} from '../progression/pvpSystem';
 import {createInitialQuestState, normalizeDailyQuests} from '../progression/questSystem';
+import {createInitialRuneTree, sanitizeRuneTree} from '../progression/runeTreeSystem';
 import {normalizeClanDaily} from '../progression/clanSystem';
 
 export const CURRENT_SAVE_VERSION = 1;
@@ -55,6 +58,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
       quality: 'medium',
       particlesEnabled: true,
       showDamageNumbers: true,
+      showUnitHealthBars: true,
       showCombatLog: true,
       gameSpeed: 1,
       autoEquipFree: false,
@@ -67,8 +71,11 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
     heroes: createInitialHeroes(),
     heroBoxes: 1,
     inventory: createInitialInventory(),
+    runeTree: createInitialRuneTree(),
     pets: createInitialPets(),
     activePetId: 'wisp',
+    onlineEnemyKills: {},
+    farmStats: {},
     pvp: createInitialPvPState(now),
     prestige: createInitialPrestigeState(),
     clan: createInitialClanState(),
@@ -173,9 +180,18 @@ export function migrateSave(raw: unknown, now = Date.now()): GameSaveData {
           allowLockedOrProtected: Boolean(rawInv?.autoSellRules?.allowLockedOrProtected),
         },
         pendingLootQueue: dedupQueue,
+        cube: {
+          level: Math.max(1, Math.min(50, Math.floor(Number(rawInv?.cube?.level) || 1))),
+          xp: Math.max(0, Math.floor(Number(rawInv?.cube?.xp) || 0)),
+          totalSmelted: Math.max(0, Math.floor(Number(rawInv?.cube?.totalSmelted) || 0)),
+          totalSynthesized: Math.max(0, Math.floor(Number(rawInv?.cube?.totalSynthesized) || 0)),
+        },
       };
     })(),
+    runeTree: sanitizeRuneTree(src.runeTree),
     pets: {...fallback.pets, ...src.pets},
+    onlineEnemyKills: sanitizeOnlineEnemyKills(src.onlineEnemyKills),
+    farmStats: sanitizeFarmStats(src.farmStats),
     pvp: (() => {
       const rawPvp = {...fallback.pvp, ...src.pvp};
       const completedLen = Array.isArray(rawPvp.completedSections) ? rawPvp.completedSections.length : 0;

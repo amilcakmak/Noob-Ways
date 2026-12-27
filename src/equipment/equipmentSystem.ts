@@ -9,6 +9,7 @@ import {
   AFFIX_POOL,
   EQUIP_SLOTS,
   LOOT_RARITY_WEIGHTS_BASE,
+  LOOT_RARITY_WEIGHTS_LATE,
   RELIC_POOL,
   SLOT_NOUNS,
   SLOT_PREFIXES,
@@ -16,6 +17,7 @@ import {
 } from '../config/equipment';
 import {SeededRng} from '../core/rng';
 import type {
+  CubeState,
   EquipSlot,
   EquipmentItem,
   HeroState,
@@ -25,26 +27,199 @@ import type {
 } from '../core/types';
 import {createUid} from '../core/utils';
 import {getHeroClassEquipmentScore} from '../heroes/heroSystem';
+import {isItemProtected} from '../inventory/inventorySystem';
 
-export function rollEquipmentRarity(rng: SeededRng, floor: number, isBoss = false): Rarity {
-  const boost = Math.min(3.5, Math.floor(floor / 10) * 0.28 + (isBoss ? 1.1 : 0));
-  const weights: Record<Rarity, number> = {
-    common: Math.max(8, LOOT_RARITY_WEIGHTS_BASE.common - boost * 9),
-    uncommon: Math.max(12, LOOT_RARITY_WEIGHTS_BASE.uncommon - boost * 3.5),
-    rare: LOOT_RARITY_WEIGHTS_BASE.rare + boost * 4.0,
-    epic: LOOT_RARITY_WEIGHTS_BASE.epic + boost * 3.4,
-    legendary: LOOT_RARITY_WEIGHTS_BASE.legendary + boost * 2.1,
-    mythic: LOOT_RARITY_WEIGHTS_BASE.mythic + boost * 1.1,
-    divine: LOOT_RARITY_WEIGHTS_BASE.divine + boost * 0.5,
-    relic: LOOT_RARITY_WEIGHTS_BASE.relic + boost * 0.28 + (isBoss ? 0.8 : 0),
+export const SYNTHESIS_CUBE_CRAFT_LEVEL = 2;
+export const SYNTHESIS_9X_DOUBLE_TIER_CHANCE = 0.15;
+
+export function createInitialCubeState(): CubeState {
+  return {
+    level: 1,
+    xp: 0,
+    totalSmelted: 0,
+    totalSynthesized: 0,
   };
+}
+
+export function getCubeXpForNextLevel(level: number): number {
+  return Math.round(50 * Math.pow(1.45, Math.max(0, level - 1)));
+}
+
+export function addCubeXp(
+  cube: CubeState | undefined,
+  xpGain: number,
+  opts?: {smelted?: number; synthesized?: number},
+): {cube: CubeState; leveledUp: boolean} {
+  const base: CubeState = cube ? {...cube} : createInitialCubeState();
+  let level = Math.max(1, Math.floor(base.level || 1));
+  let xp = Math.max(0, Math.floor(base.xp || 0)) + Math.max(0, Math.floor(xpGain));
+  let leveledUp = false;
+  while (level < 50 && xp >= getCubeXpForNextLevel(level)) {
+    xp -= getCubeXpForNextLevel(level);
+    level += 1;
+    leveledUp = true;
+  }
+  return {
+    cube: {
+      level,
+      xp,
+      totalSmelted: base.totalSmelted + (opts?.smelted ?? 0),
+      totalSynthesized: base.totalSynthesized + (opts?.synthesized ?? 0),
+    },
+    leveledUp,
+  };
+}
+
+export function getFurnaceCubeXp(item: EquipmentItem): number {
+  const rIdx = RARITY_ORDER.indexOf(item.rarity) + 1;
+  return 6 + rIdx * 4 + item.upgradeLevel * 2;
+}
+
+export function getCubeCraftCost(floor: number): {gold: number; runeStones: number} {
+  const f = Math.max(1, floor);
+  return {
+    gold: 280 + f * 30,
+    runeStones: 10 + Math.floor(f / 12) * 3,
+  };
+}
+
+export type SynthesisMode = 3 | 9;
+
+export interface SynthesisPreview {
+  ok: boolean;
+  mode: SynthesisMode;
+  sourceRarity: Rarity;
+  targetRarity: Rarity | null;
+  bonusRarity: Rarity | null;
+  chanceTwoTiers: number;
+  requiredCount: number;
+  availableCount: number;
+  consumedItems: EquipmentItem[];
+  avgLevel: number;
+  cubeXpGain: number;
+}
+
+export function buildSynthesisPreview(
+  allItems: EquipmentItem[],
+  equippedIds: Set<string>,
+  rarity: Rarity,
+  mode: SynthesisMode,
+): SynthesisPreview {
+  const targetRarity = getNextRarity(rarity);
+  const bonusRarity = mode === 9 && targetRarity ? getNextRarity(targetRarity) : null;
+  const rIdx = RARITY_ORDER.indexOf(rarity) + 1;
+  const eligible = allItems.filter(
+    (i) => !equippedIds.has(i.id) && !isItemProtected(i) && i.rarity === rarity,
+  );
+  const requiredCount = mode;
+  const ok = Boolean(targetRarity) && eligible.length >= requiredCount;
+  const consumedItems = eligible.slice(0, requiredCount);
+  const avgLevel = consumedItems.length > 0
+    ? Math.max(1, Math.round(consumedItems.reduce((s, c) => s + c.level, 0) / consumedItems.length))
+    : 1;
+  const cubeXpGain = mode === 9 ? 42 + rIdx * 18 : 12 + rIdx * 6;
+
+  return {
+    ok,
+    mode,
+    sourceRarity: rarity,
+    targetRarity,
+    bonusRarity,
+    chanceTwoTiers: bonusRarity ? SYNTHESIS_9X_DOUBLE_TIER_CHANCE : 0,
+    requiredCount,
+    availableCount: eligible.length,
+    consumedItems,
+    avgLevel,
+    cubeXpGain,
+  };
+}
+
+export function executeSynthesisFromPreview(
+  allItems: EquipmentItem[],
+  equippedIds: Set<string>,
+  rarity: Rarity,
+  mode: SynthesisMode,
+  rng: SeededRng,
+): {
+  ok: boolean;
+  nextItems: EquipmentItem[];
+  crafted?: EquipmentItem;
+  consumedIds: string[];
+  cubeXpGain: number;
+  jumpedTwoTiers: boolean;
+} {
+  const preview = buildSynthesisPreview(allItems, equippedIds, rarity, mode);
+  if (!preview.ok || !preview.targetRarity) {
+    return {ok: false, nextItems: allItems, consumedIds: [], cubeXpGain: 0, jumpedTwoTiers: false};
+  }
+  const consumedIds = preview.consumedItems.map((c) => c.id);
+  const consumedSet = new Set(consumedIds);
+  const jumpedTwoTiers =
+    Boolean(preview.bonusRarity) && rng.chance(preview.chanceTwoTiers);
+  const outRarity = jumpedTwoTiers && preview.bonusRarity ? preview.bonusRarity : preview.targetRarity;
+  const outLevel = mode === 9 ? preview.avgLevel + 1 : preview.avgLevel;
+  const crafted = generateEquipment(rng, outLevel, outRarity);
+  const nextItems = [...allItems.filter((i) => !consumedSet.has(i.id)), crafted];
+
+  return {
+    ok: true,
+    nextItems,
+    crafted,
+    consumedIds,
+    cubeXpGain: preview.cubeXpGain,
+    jumpedTwoTiers,
+  };
+}
+
+export type LootBossTier = 'normal' | 'boss' | 'majorBoss';
+
+export function rollEquipmentRarity(
+  rng: SeededRng,
+  floor: number,
+  bossTier: boolean | LootBossTier = false,
+): Rarity {
+  const tier: LootBossTier =
+    bossTier === true ? 'boss' : bossTier === false ? 'normal' : bossTier;
+  const t = Math.min(1, Math.max(0, (Math.max(1, floor) - 1) / 149));
+
+  const weights: Record<Rarity, number> = {
+    common: LOOT_RARITY_WEIGHTS_BASE.common + (LOOT_RARITY_WEIGHTS_LATE.common - LOOT_RARITY_WEIGHTS_BASE.common) * t,
+    uncommon: LOOT_RARITY_WEIGHTS_BASE.uncommon + (LOOT_RARITY_WEIGHTS_LATE.uncommon - LOOT_RARITY_WEIGHTS_BASE.uncommon) * t,
+    rare: LOOT_RARITY_WEIGHTS_BASE.rare + (LOOT_RARITY_WEIGHTS_LATE.rare - LOOT_RARITY_WEIGHTS_BASE.rare) * t,
+    epic: LOOT_RARITY_WEIGHTS_BASE.epic + (LOOT_RARITY_WEIGHTS_LATE.epic - LOOT_RARITY_WEIGHTS_BASE.epic) * t,
+    legendary: LOOT_RARITY_WEIGHTS_BASE.legendary + (LOOT_RARITY_WEIGHTS_LATE.legendary - LOOT_RARITY_WEIGHTS_BASE.legendary) * t,
+    mythic: LOOT_RARITY_WEIGHTS_BASE.mythic + (LOOT_RARITY_WEIGHTS_LATE.mythic - LOOT_RARITY_WEIGHTS_BASE.mythic) * t,
+    divine: LOOT_RARITY_WEIGHTS_BASE.divine + (LOOT_RARITY_WEIGHTS_LATE.divine - LOOT_RARITY_WEIGHTS_BASE.divine) * t,
+    relic: LOOT_RARITY_WEIGHTS_BASE.relic + (LOOT_RARITY_WEIGHTS_LATE.relic - LOOT_RARITY_WEIGHTS_BASE.relic) * t,
+  };
+
+  if (tier === 'boss') {
+    weights.common *= 0.78;
+    weights.uncommon *= 0.88;
+    weights.epic *= 1.25;
+    weights.legendary *= 1.5;
+    weights.mythic *= 1.8;
+    weights.divine *= 2.0;
+    weights.relic *= 2.0;
+  } else if (tier === 'majorBoss') {
+    // Major boss guarantees at least Rare gear with stronger high-tier weighting
+    weights.common = 0;
+    weights.uncommon = 0;
+    weights.epic *= 1.6;
+    weights.legendary *= 2.5;
+    weights.mythic *= 3.0;
+    weights.divine *= 3.5;
+    weights.relic *= 4.0;
+  }
+
   const total = RARITY_ORDER.reduce((s, r) => s + weights[r], 0);
   let roll = rng.next() * total;
   for (const r of RARITY_ORDER) {
+    if (weights[r] <= 0) continue;
     roll -= weights[r];
     if (roll <= 0) return r;
   }
-  return 'common';
+  return tier === 'majorBoss' ? 'rare' : 'common';
 }
 
 export function generateEquipment(
@@ -52,9 +227,10 @@ export function generateEquipment(
   floor: number,
   forcedRarity?: Rarity,
   forcedSlot?: EquipSlot,
+  bossTier: boolean | LootBossTier = false,
 ): EquipmentItem {
   const level = Math.max(1, floor);
-  const rarity = forcedRarity ?? rollEquipmentRarity(rng, level);
+  const rarity = forcedRarity ?? rollEquipmentRarity(rng, level, bossTier);
   const slot = forcedSlot ?? rng.pick(EQUIP_SLOTS);
   const rIdx = RARITY_ORDER.indexOf(rarity);
   const mult = RARITY_STAT_MULT[rarity] * (1 + (level - 1) * 0.14);

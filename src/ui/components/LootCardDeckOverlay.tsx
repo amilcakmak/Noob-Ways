@@ -228,7 +228,15 @@ export const LootCardDeckOverlay: React.FC<{
 
     const heroName = HERO_DEFINITIONS[decision.heroId].name;
     if (decision.action === 'equip') {
-      setAutoStatus(`${t(lang, 'loot_auto_equip_to')} → ${heroName}`);
+      const statLabels = decision.topStatKeys
+        .map((sk) => t(lang, `stat_${sk}`))
+        .join(', ');
+      const deltaStr = `+${Math.max(1, Math.round(decision.scoreDelta))}`;
+      setAutoStatus(
+        statLabels
+          ? `${t(lang, 'loot_auto_equip_to')} → ${heroName} (${deltaStr} · ${statLabels})`
+          : `${t(lang, 'loot_auto_equip_to')} → ${heroName} (${deltaStr})`,
+      );
     } else if (decision.action === 'sell') {
       setAutoStatus(`${t(lang, 'loot_auto_sell_action')} (+${decision.gold}g)`);
     } else {

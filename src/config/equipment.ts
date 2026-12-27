@@ -50,15 +50,28 @@ export const RELIC_POOL: RelicEffect[] = [
   {id: 'first_strike', value: 0.3, labelKey: 'relic_first_strike'},
 ];
 
+// Floor 1 base weights (sum = 100.00)
 export const LOOT_RARITY_WEIGHTS_BASE: Record<Rarity, number> = {
-  common: 44,
-  uncommon: 28,
-  rare: 16,
-  epic: 7.5,
-  legendary: 3.1,
-  mythic: 1.0,
-  divine: 0.3,
-  relic: 0.1,
+  common: 56.0,
+  uncommon: 26.5,
+  rare: 12.0,
+  epic: 4.0,
+  legendary: 1.15,
+  mythic: 0.28,
+  divine: 0.06,
+  relic: 0.01,
+};
+
+// Late-game normal floor ceiling reached smoothly at Floor 150+ (sum = 100.00)
+export const LOOT_RARITY_WEIGHTS_LATE: Record<Rarity, number> = {
+  common: 44.0,
+  uncommon: 28.0,
+  rare: 18.0,
+  epic: 7.3,
+  legendary: 2.0,
+  mythic: 0.55,
+  divine: 0.125,
+  relic: 0.025,
 };
 
 export const HERO_BOX_RARITY_WEIGHTS: Record<Rarity, number> = {

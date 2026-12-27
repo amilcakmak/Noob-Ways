@@ -33,8 +33,8 @@ export const BALANCE = {
     5: 320,
     8: 600,
   } as Record<3 | 5 | 8, number>,
-  offlineGoldRateMult: 0.72,
-  offlineXpRateMult: 0.68,
+  offlineGoldRateMult: 0.82,
+  offlineXpRateMult: 0.78,
   offlineMinSeconds: 60,
   offlineKillsPerMinuteBase: 2.2,
 
@@ -68,7 +68,7 @@ export const BALANCE = {
   equipmentUpgradeCostScale: 1.38,
   equipmentUpgradeStatScale: 0.14, // +14% per upgrade level
   combineCountRequired: 3,
-  furnaceRuneStoneBase: 3,
+  furnaceRuneStoneBase: 2,
   runeRemoveGoldCost: 100,
 
   // Skill Tree reset

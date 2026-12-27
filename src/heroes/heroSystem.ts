@@ -8,7 +8,6 @@ import {
 } from '../config/balance';
 import {HERO_BOX_RARITY_WEIGHTS} from '../config/equipment';
 import {HERO_DEFINITIONS, HERO_IDS} from '../config/heroes';
-import {PET_DEFINITIONS, petBonusScale} from '../config/pets';
 import {SeededRng} from '../core/rng';
 import type {
   EquipmentItem,
@@ -21,6 +20,8 @@ import type {
   StatBlock,
 } from '../core/types';
 import {clamp} from '../core/utils';
+import {getAllUnlockedPetBonuses} from '../progression/petSystem';
+import {getAccountRuneTreeBonuses} from '../progression/runeTreeSystem';
 
 export function createInitialHeroes(): Record<HeroId, HeroState> {
   const result = {} as Record<HeroId, HeroState>;
@@ -73,20 +74,8 @@ export function getHeroSkillTreeModifiers(hero: HeroState) {
 }
 
 export function getActivePetBonuses(save: GameSaveData) {
-  const empty = {atkPct: 0, defPct: 0, hpPct: 0, goldPct: 0, xpPct: 0, offlinePct: 0};
-  if (!save.activePetId) return empty;
-  const petState = save.pets[save.activePetId];
-  const petDef = PET_DEFINITIONS.find((p) => p.id === save.activePetId);
-  if (!petState?.unlocked || !petDef) return empty;
-  const scale = petBonusScale(petState.level);
-  return {
-    atkPct: (petDef.bonuses.atkPct ?? 0) * scale,
-    defPct: (petDef.bonuses.defPct ?? 0) * scale,
-    hpPct: (petDef.bonuses.hpPct ?? 0) * scale,
-    goldPct: (petDef.bonuses.goldPct ?? 0) * scale,
-    xpPct: (petDef.bonuses.xpPct ?? 0) * scale,
-    offlinePct: (petDef.bonuses.offlinePct ?? 0) * scale,
-  };
+  // All unlocked pets grant permanent passive bonuses even when not selected as companion
+  return getAllUnlockedPetBonuses(save.pets);
 }
 
 export function computeItemEffectiveStats(item: EquipmentItem): Partial<Omit<StatBlock, 'hp'>> {
@@ -124,6 +113,7 @@ export function computeHeroStats(hero: HeroState, save: GameSaveData): {
   const starMult = starStatMultiplier(hero.stars);
   const tree = getHeroSkillTreeModifiers(hero);
   const pet = getActivePetBonuses(save);
+  const runeTree = getAccountRuneTreeBonuses(save);
   const prestigeAtk = Math.max(0, save.prestige.level) * BALANCE.prestigeAttackBonusPerLevel;
 
   const base: StatBlock = {
@@ -166,14 +156,14 @@ export function computeHeroStats(hero: HeroState, save: GameSaveData): {
     if (item.relicEffect) relics.push(item.relicEffect);
   }
 
-  // Percentage multipliers from Skill Tree + Pets + Prestige
-  base.maxHp = Math.round(base.maxHp * (1 + tree.hp_pct + pet.hpPct));
-  base.patk = Math.round(base.patk * (1 + tree.patk_pct + pet.atkPct + prestigeAtk));
-  base.matk = Math.round(base.matk * (1 + tree.matk_pct + pet.atkPct + prestigeAtk));
-  base.def = Math.round(base.def * (1 + tree.def_pct + pet.defPct));
-  base.spd = Math.round(base.spd + tree.spd_flat);
-  base.critChance = clamp(base.critChance + tree.crit_chance, 0, 0.95);
-  base.critDmg = clamp(base.critDmg + tree.crit_dmg, 1.2, 4.5);
+  // Percentage multipliers from Skill Tree + Pets + Account Rune Tree + Prestige
+  base.maxHp = Math.round(base.maxHp * (1 + tree.hp_pct + pet.hpPct + runeTree.hpPct));
+  base.patk = Math.round(base.patk * (1 + tree.patk_pct + pet.atkPct + runeTree.atkPct + prestigeAtk));
+  base.matk = Math.round(base.matk * (1 + tree.matk_pct + pet.atkPct + runeTree.atkPct + prestigeAtk));
+  base.def = Math.round(base.def * (1 + tree.def_pct + pet.defPct + runeTree.defPct));
+  base.spd = Math.round(base.spd + tree.spd_flat + runeTree.spdFlat);
+  base.critChance = clamp(base.critChance + tree.crit_chance + runeTree.critChance, 0, 0.95);
+  base.critDmg = clamp(base.critDmg + tree.crit_dmg + runeTree.critDmg, 1.2, 4.5);
   base.dodgeChance = clamp(base.dodgeChance, 0, 0.65);
   base.blockChance = clamp(base.blockChance, 0, 0.7);
   base.healPower = clamp(base.healPower + tree.heal_power, 0.5, 4.0);

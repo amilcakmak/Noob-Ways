@@ -13,6 +13,7 @@ import {HERO_DEFINITIONS, HERO_IDS} from '../config/heroes';
 import {PET_DEFINITIONS, petUpgradeCost} from '../config/pets';
 import {getPvPEncounterMeta} from '../config/pvp';
 import {QUEST_DEFINITIONS} from '../config/quests';
+import type {RuneTreeNodeDef} from '../config/runeTree';
 import {adProvider, canShowInterstitial, type RewardedPlacement} from '../ads/adService';
 import {
   createCombatState,
@@ -40,13 +41,19 @@ import type {
 import {applyFloorDefeat, applyFloorVictory} from '../dungeon/dungeonSystem';
 import {addCurrency, spendCurrency} from '../economy/economy';
 import {
+  SYNTHESIS_CUBE_CRAFT_LEVEL,
+  addCubeXp,
+  executeSynthesisFromPreview,
   findBestAutoEquipForHero,
   furnaceYield,
   generateEquipment,
   generateRune,
+  getCubeCraftCost,
+  getFurnaceCubeXp,
   getNextRarity,
   getUpgradeCost,
   upgradeEquipment,
+  type SynthesisMode,
 } from '../equipment/equipmentSystem';
 import {
   canLevelUpHero,
@@ -70,7 +77,9 @@ import {
   joinSimulatedClan,
   normalizeClanDaily,
 } from '../progression/clanSystem';
+import {recordFloorClear} from '../progression/farmPlanner';
 import {calculateOfflineRewards} from '../progression/offlineSystem';
+import {recordOnlineEnemyKills} from '../progression/petSystem';
 import {performPrestige} from '../progression/prestigeSystem';
 import {
   PVP_BOSS_INTRO_MS,
@@ -95,6 +104,11 @@ import {
   syncPvPChestCooldown,
 } from '../progression/pvpSystem';
 import {getQuestProgress, normalizeDailyQuests} from '../progression/questSystem';
+import {
+  canUpgradeRuneTreeNode,
+  getAccountRuneTreeBonuses,
+  getRuneTreeResetRefund,
+} from '../progression/runeTreeSystem';
 import {clearGameLocal, loadGameLocal, saveGameLocal} from '../storage/indexedDb';
 import {createDefaultSave, importSaveFromJson} from '../storage/saveService';
 import {applyThemeToDocument} from '../themes';
@@ -149,6 +163,11 @@ export function useGameEngine() {
   const autoFlipTimersRef = useRef<number[]>([]);
   const chestAutoFlipTimersRef = useRef<number[]>([]);
   const butterflyCooldownUntilRef = useRef(0);
+  const floorElapsedMsRef = useRef(0);
+  const lootDeckVisibleRef = useRef(false);
+  const setLootDeckVisible = useCallback((visible: boolean) => {
+    lootDeckVisibleRef.current = visible;
+  }, []);
   saveRef.current = save;
   combatRef.current = combat;
   pvpAdventureRef.current = pvpAdventure;
@@ -389,14 +408,17 @@ export function useGameEngine() {
         return;
       }
 
-      // Pause normal PvE dungeon combat while loot cards are pending (both manual & auto-equip animation)
-      if ((s.inventory.pendingLootQueue?.length ?? 0) > 0) {
+      // Pause normal PvE dungeon combat only while the loot card deck is visibly active on the dungeon screen
+      if (lootDeckVisibleRef.current && (s.inventory.pendingLootQueue?.length ?? 0) > 0) {
         return;
       }
 
       // Advance normal dungeon combat simulation
       const c = {...combatRef.current, units: combatRef.current.units.map((u) => ({...u, stats: {...u.stats}, statuses: [...u.statuses], cooldowns: {...u.cooldowns}}))};
       c.phaseTimer -= dt;
+      if (c.phase === 'exploring' || c.phase === 'fighting') {
+        floorElapsedMsRef.current += rawDt;
+      }
 
       if (c.phase === 'exploring') {
         if (c.phaseTimer <= 0) {
@@ -415,6 +437,8 @@ export function useGameEngine() {
           if (nextPhase === 'victory') {
             const rewards = resolveCombatRewards(c, saveRef.current);
             const killedCount = c.units.filter((u) => !u.isHero).length;
+            const measuredClearSec = Math.max(0.5, floorElapsedMsRef.current / 1000);
+            floorElapsedMsRef.current = 0;
             let autoSoldMsg = '';
 
             updateSave((prev) => {
@@ -446,8 +470,29 @@ export function useGameEngine() {
               rewards.autoSoldGold = 0;
               rewards.overflowItems = [];
 
-              // Quest counters
+              // Quest counters & strictly ONLINE pet kill unlock tracking
               const bossKill = c.bossEncounter ? 1 : 0;
+              const defeatedEnemyTypes = c.units
+                .filter((u) => !u.isHero && u.enemyType)
+                .map((u) => u.enemyType!);
+              const petKillRes = recordOnlineEnemyKills(
+                prev.onlineEnemyKills,
+                prev.pets,
+                defeatedEnemyTypes,
+                bossKill,
+              );
+              if (petKillRes.newlyUnlockedPetIds.length > 0) {
+                const isTr = prev.settings.language === 'tr';
+                for (const pid of petKillRes.newlyUnlockedPetIds) {
+                  pushToast(
+                    isTr
+                      ? `Yeni pet açıldı (kalıcı pasif aktif)!`
+                      : `New pet unlocked (permanent passive active)!`,
+                    'heal',
+                  );
+                  void pid;
+                }
+              }
               const dailyCounters = {...prev.quests.dailyCounters};
               dailyCounters.enemies_defeated = (dailyCounters.enemies_defeated ?? 0) + killedCount;
 
@@ -473,6 +518,15 @@ export function useGameEngine() {
                 heroes,
                 heroBoxes: prev.heroBoxes + rewards.heroBoxDropped,
                 inventory: inv,
+                pets: petKillRes.nextPets,
+                onlineEnemyKills: petKillRes.nextKills,
+                farmStats: recordFloorClear(prev.farmStats, {
+                  floor: c.floor,
+                  clearSec: measuredClearSec,
+                  gold: rewards.gold,
+                  xp: rewards.xp,
+                  kills: killedCount,
+                }),
                 profile: {...prev.profile, level: pLvl, xp: pXp},
                 dungeon: nextDungeon,
                 quests: {
@@ -498,6 +552,7 @@ export function useGameEngine() {
               );
             }
           } else if (nextPhase === 'defeat') {
+            floorElapsedMsRef.current = 0;
             updateSave((prev) => {
               const res = applyFloorDefeat(prev.dungeon);
               pushToast(
@@ -517,6 +572,7 @@ export function useGameEngine() {
 
       if (c.phase === 'victory' || c.phase === 'defeat') {
         if (c.phaseTimer <= 0) {
+          floorElapsedMsRef.current = 0;
           const next = createCombatState(saveRef.current, 'dungeon');
           combatRef.current = next;
           setCombat(next);
@@ -1158,36 +1214,118 @@ export function useGameEngine() {
         return prev;
       }
       const y = furnaceYield(item);
+      const cubeXpMult = 1 + getAccountRuneTreeBonuses(prev).cubeXpPct;
+      const cubeXpGain = Math.max(1, Math.round(getFurnaceCubeXp(item) * cubeXpMult));
+      const cubeRes = addCubeXp(prev.inventory.cube, cubeXpGain, {smelted: 1});
       let econ = addCurrency(prev.economy, 'gold', y.gold, 'furnace_gold');
       econ = addCurrency(econ, 'runeStones', y.runeStones, 'furnace_runes');
-      pushToast(`Smelted: +${y.gold}g, +${y.runeStones} Rune Stones`, 'gold');
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        cubeRes.leveledUp
+          ? (isTr
+              ? `Eritildi: +${y.gold}g · +${y.runeStones} Rün Taşı · Küp Sv.${cubeRes.cube.level}!`
+              : `Smelted: +${y.gold}g · +${y.runeStones} Rune Stones · Cube Lv.${cubeRes.cube.level}!`)
+          : (isTr
+              ? `Eritildi: +${y.gold}g · +${y.runeStones} Rün Taşı · +${cubeXpGain} Küp DP`
+              : `Smelted: +${y.gold}g · +${y.runeStones} Rune Stones · +${cubeXpGain} Cube XP`),
+        cubeRes.leveledUp ? 'heal' : 'gold',
+      );
       return {
         ...prev,
         economy: econ,
-        inventory: {...prev.inventory, items: prev.inventory.items.filter((i) => i.id !== itemId)},
+        inventory: {
+          ...prev.inventory,
+          items: prev.inventory.items.filter((i) => i.id !== itemId),
+          cube: cubeRes.cube,
+        },
         quests: {...prev.quests, stats: {...prev.quests.stats, itemsFurnaced: prev.quests.stats.itemsFurnaced + 1}},
       };
     });
   }, [pushToast, updateSave]);
 
-  const combineThreeItems = useCallback((rarity: Rarity) => {
+  const combineItems = useCallback((rarity: Rarity, mode: SynthesisMode = 3) => {
     const nextRar = getNextRarity(rarity);
     if (!nextRar) return;
     updateSave((prev) => {
       const eq = getEquippedItemIds(prev.heroes);
-      const candidates = prev.inventory.items.filter(
-        (i) => !eq.has(i.id) && !isItemProtected(i) && i.rarity === rarity,
+      const syn = executeSynthesisFromPreview(
+        prev.inventory.items,
+        eq,
+        rarity,
+        mode,
+        new SeededRng(Date.now() ^ prev.inventory.items.length ^ mode),
       );
-      if (candidates.length < BALANCE.combineCountRequired) return prev;
-      const consumed = new Set(candidates.slice(0, BALANCE.combineCountRequired).map((c) => c.id));
-      const avgLvl = Math.round(candidates.slice(0, 3).reduce((s, c) => s + c.level, 0) / 3);
-      const crafted = generateEquipment(new SeededRng(Date.now() ^ avgLvl), avgLvl, nextRar);
-      const nextItems = [...prev.inventory.items.filter((i) => !consumed.has(i.id)), crafted];
-      pushToast(`Combined into ${crafted.name}!`, 'gold');
+      if (!syn.ok || !syn.crafted) return prev;
+      const cubeXpMult = 1 + getAccountRuneTreeBonuses(prev).cubeXpPct;
+      const boostedCubeXp = Math.max(1, Math.round(syn.cubeXpGain * cubeXpMult));
+      const cubeRes = addCubeXp(prev.inventory.cube, boostedCubeXp, {synthesized: 1});
+      const isTr = prev.settings.language === 'tr';
+      const jumpTag = syn.jumpedTwoTiers
+        ? (isTr ? ' (ÇİFT KADEME!)' : ' (DOUBLE TIER!)')
+        : '';
+      pushToast(
+        isTr
+          ? `Sentez tamamlandı: ${syn.crafted.name}${jumpTag} · +${boostedCubeXp} Küp DP`
+          : `Synthesized: ${syn.crafted.name}${jumpTag} · +${boostedCubeXp} Cube XP`,
+        cubeRes.leveledUp ? 'heal' : 'gold',
+      );
       return {
         ...prev,
-        inventory: {...prev.inventory, items: nextItems},
+        inventory: {
+          ...prev.inventory,
+          items: syn.nextItems,
+          cube: cubeRes.cube,
+        },
         quests: {...prev.quests, stats: {...prev.quests.stats, itemsCombined: prev.quests.stats.itemsCombined + 1}},
+      };
+    });
+  }, [pushToast, updateSave]);
+
+  const combineThreeItems = useCallback((rarity: Rarity) => {
+    combineItems(rarity, 3);
+  }, [combineItems]);
+
+  const craftCubeEquipment = useCallback((kind: 'any' | 'accessory') => {
+    updateSave((prev) => {
+      const cubeLevel = prev.inventory.cube?.level ?? 1;
+      const isTr = prev.settings.language === 'tr';
+      if (cubeLevel < SYNTHESIS_CUBE_CRAFT_LEVEL) {
+        pushToast(
+          isTr
+            ? `Rastgele üretim Küp Sv.${SYNTHESIS_CUBE_CRAFT_LEVEL} ile açılır.`
+            : `Random crafting unlocks at Cube Lv.${SYNTHESIS_CUBE_CRAFT_LEVEL}.`,
+          'info',
+        );
+        return prev;
+      }
+      const cost = getCubeCraftCost(prev.dungeon.highestFloor);
+      const spGold = spendCurrency(prev.economy, 'gold', cost.gold, 'cube_craft_gold');
+      if (!spGold.ok) return prev;
+      const spRune = spendCurrency(spGold.economy, 'runeStones', cost.runeStones, 'cube_craft_runes');
+      if (!spRune.ok) return prev;
+
+      const rng = new SeededRng(Date.now() ^ prev.dungeon.highestFloor ^ cubeLevel);
+      const forcedSlot: EquipSlot | undefined =
+        kind === 'accessory' ? rng.pick(['ring', 'necklace'] as EquipSlot[]) : undefined;
+      const crafted = generateEquipment(rng, Math.max(1, prev.dungeon.highestFloor), undefined, forcedSlot);
+      const cubeXpMult = 1 + getAccountRuneTreeBonuses(prev).cubeXpPct;
+      const cubeXpGain = Math.max(1, Math.round(18 * cubeXpMult));
+      const cubeRes = addCubeXp(prev.inventory.cube, cubeXpGain);
+      const lootRes = enqueuePendingLoot(
+        {...prev.inventory, cube: cubeRes.cube},
+        [crafted],
+        'dungeon',
+      );
+      pushToast(
+        isTr
+          ? `Küp üretimi: ${crafted.name} ganimet kartına gönderildi.`
+          : `Cube crafted: ${crafted.name} sent to loot deck.`,
+        'gold',
+      );
+      return {
+        ...prev,
+        economy: spRune.economy,
+        inventory: lootRes.inventory,
       };
     });
   }, [pushToast, updateSave]);
@@ -1200,6 +1338,79 @@ export function useGameEngine() {
       const rune = generateRune(new SeededRng(Date.now() ^ prev.inventory.runes.length), tier);
       pushToast(`Crafted ${rune.name}`, 'heal');
       return {...prev, economy: sp.economy, inventory: {...prev.inventory, runes: [rune, ...prev.inventory.runes]}};
+    });
+  }, [pushToast, updateSave]);
+
+  const upgradeAccountRuneNode = useCallback((nodeId: RuneTreeNodeDef['id']) => {
+    updateSave((prev) => {
+      const check = canUpgradeRuneTreeNode(prev.runeTree, prev.economy.currencies.runeStones, nodeId);
+      if (!check.ok || !check.node) return prev;
+      const sp = spendCurrency(prev.economy, 'runeStones', check.cost, `rune_tree_${nodeId}`);
+      if (!sp.ok) return prev;
+      const nextTree = {
+        ...(prev.runeTree ?? {}),
+        [nodeId]: check.currentLevel + 1,
+      };
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        isTr
+          ? `Rün Ağacı yükseltildi (Sv.${check.currentLevel + 1}/${check.node.maxLevel})`
+          : `Rune Tree upgraded (Lv.${check.currentLevel + 1}/${check.node.maxLevel})`,
+        'heal',
+      );
+      return {
+        ...prev,
+        economy: sp.economy,
+        runeTree: nextTree,
+      };
+    });
+  }, [pushToast, updateSave]);
+
+  const resetAccountRuneTree = useCallback(() => {
+    updateSave((prev) => {
+      const refund = getRuneTreeResetRefund(prev.runeTree);
+      if (refund.ranks === 0) return prev;
+      const econ = refund.refundStones > 0
+        ? addCurrency(prev.economy, 'runeStones', refund.refundStones, 'rune_tree_reset_refund')
+        : prev.economy;
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        isTr
+          ? `Rün Ağacı sıfırlandı (+${refund.refundStones} Rün Taşı iade)`
+          : `Rune Tree reset (+${refund.refundStones} Rune Stones refunded)`,
+        'info',
+      );
+      return {
+        ...prev,
+        economy: econ,
+        runeTree: {},
+      };
+    });
+  }, [pushToast, updateSave]);
+
+  const selectFarmFloor = useCallback((floor: number) => {
+    updateSave((prev) => {
+      const target = Math.max(1, Math.min(prev.dungeon.highestFloor, Math.floor(floor)));
+      if (target === prev.dungeon.currentFloor) return prev;
+      const nextSave: GameSaveData = {
+        ...prev,
+        dungeon: {...prev.dungeon, currentFloor: target, consecutiveDefeats: 0},
+      };
+      floorElapsedMsRef.current = 0;
+      const nextCombat = createCombatState(nextSave, 'dungeon');
+      combatRef.current = nextCombat;
+      setCombat(nextCombat);
+      const isTr = prev.settings.language === 'tr';
+      pushToast(isTr ? `Kat ${target} seçildi.` : `Switched to Floor ${target}.`, 'info');
+      return nextSave;
+    });
+  }, [pushToast, updateSave]);
+
+  const clearFarmStats = useCallback(() => {
+    updateSave((prev) => {
+      const isTr = prev.settings.language === 'tr';
+      pushToast(isTr ? 'Farm ölçümleri sıfırlandı.' : 'Farm planner timings cleared.', 'info');
+      return {...prev, farmStats: {}};
     });
   }, [pushToast, updateSave]);
 
@@ -2053,12 +2264,19 @@ export function useGameEngine() {
     equipPendingLoot,
     sellPendingLoot,
     vaultPendingLoot,
+    setLootDeckVisible,
     toggleItemLock,
     toggleItemProtected,
     bulkSellByMaxRarity,
     furnaceItem,
+    combineItems,
     combineThreeItems,
+    craftCubeEquipment,
     craftRune,
+    upgradeAccountRuneNode,
+    resetAccountRuneTree,
+    selectFarmFloor,
+    clearFarmStats,
     socketRune,
     removeRune,
     toggleAutoSellRarity,

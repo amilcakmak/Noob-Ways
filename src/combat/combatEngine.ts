@@ -23,6 +23,7 @@ import {clamp, safeNum} from '../core/utils';
 import {generateDungeonLayout, isBossFloor, isMajorBossFloor} from '../dungeon/dungeonGenerator';
 import {generateEquipment} from '../equipment/equipmentSystem';
 import {computeHeroStats, getActivePetBonuses} from '../heroes/heroSystem';
+import {getAccountRuneTreeBonuses} from '../progression/runeTreeSystem';
 
 let eventSeq = 1;
 
@@ -441,22 +442,26 @@ function absorbDamageWithShield(target: CombatUnit, dmg: number): number {
 export function resolveCombatRewards(state: CombatState, save: GameSaveData): CombatRewards {
   const rng = new SeededRng(state.seed ^ 0x9e3779b9);
   const pet = getActivePetBonuses(save);
+  const runeTree = getAccountRuneTreeBonuses(save);
   const prestigeGold = Math.max(0, save.prestige.level) * BALANCE.prestigeGoldBonusPerLevel;
-  const goldMult = 1 + pet.goldPct + prestigeGold;
-  const xpMult = 1 + pet.xpPct;
+  const goldMult = 1 + pet.goldPct + runeTree.goldPct + prestigeGold;
+  const xpMult = 1 + pet.xpPct + runeTree.xpPct;
+  const runeStoneMult = 1 + runeTree.runeStonePct;
 
   const bossMult = state.majorBossEncounter ? 5.2 : state.bossEncounter ? 2.6 : 1;
   const gold = Math.max(10, Math.round(floorBaseGold(state.floor) * bossMult * goldMult * rng.range(0.92, 1.12)));
   const xp = Math.max(10, Math.round(floorBaseXp(state.floor) * bossMult * xpMult * rng.range(0.92, 1.1)));
-  const gems = state.majorBossEncounter ? 80 : state.bossEncounter ? 20 : rng.chance(0.18) ? 3 : 0;
-  const runeStones = state.majorBossEncounter ? 15 : state.bossEncounter ? 5 : rng.chance(0.32) ? 1 : 0;
-  const shards = state.majorBossEncounter ? 12 : state.bossEncounter ? 4 : rng.chance(0.28) ? 1 : 0;
+  const gems = state.majorBossEncounter ? 50 : state.bossEncounter ? 12 : rng.chance(0.1) ? 2 : 0;
+  const baseRuneStones = state.majorBossEncounter ? 10 : state.bossEncounter ? 3 : rng.chance(0.18) ? 1 : 0;
+  const runeStones = baseRuneStones > 0 ? Math.max(1, Math.round(baseRuneStones * runeStoneMult)) : 0;
+  const shards = state.majorBossEncounter ? 8 : state.bossEncounter ? 3 : rng.chance(0.14) ? 1 : 0;
   const heroBoxDropped = state.majorBossEncounter ? 1 : state.bossEncounter && state.floor % 20 === 0 ? 1 : 0;
 
+  const bossTier = state.majorBossEncounter ? 'majorBoss' : state.bossEncounter ? 'boss' : 'normal';
   const items = [];
-  const dropCount = state.majorBossEncounter ? 3 : state.bossEncounter ? 2 : rng.chance(0.48) ? 1 : 0;
+  const dropCount = state.majorBossEncounter ? 2 : state.bossEncounter ? 1 : rng.chance(0.12) ? 1 : 0;
   for (let i = 0; i < dropCount; i++) {
-    const item = generateEquipment(rng, state.floor);
+    const item = generateEquipment(rng, state.floor, undefined, undefined, bossTier);
     items.push(item);
   }
 

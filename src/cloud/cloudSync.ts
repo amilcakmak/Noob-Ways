@@ -11,6 +11,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import type {GameSaveData} from '../core/types';
+import {sanitizeFarmStats} from '../progression/farmPlanner';
+import {sanitizeOnlineEnemyKills} from '../progression/petSystem';
+import {sanitizeRuneTree} from '../progression/runeTreeSystem';
 import {migrateSave, validateSave} from '../storage/saveService';
 import {
   auth,
@@ -97,9 +100,18 @@ export function sanitizeSaveForCloud(save: GameSaveData, uid: string): GameSaveD
       ...save.inventory,
       items: safeItems,
       pendingLootQueue: (save.inventory.pendingLootQueue ?? []).slice(0, 40),
+      cube: {
+        level: Math.max(1, Math.min(50, Math.floor(Number(save.inventory.cube?.level) || 1))),
+        xp: Math.max(0, Math.floor(Number(save.inventory.cube?.xp) || 0)),
+        totalSmelted: Math.max(0, Math.floor(Number(save.inventory.cube?.totalSmelted) || 0)),
+        totalSynthesized: Math.max(0, Math.floor(Number(save.inventory.cube?.totalSynthesized) || 0)),
+      },
     },
+    runeTree: sanitizeRuneTree(save.runeTree),
     pets: save.pets,
     activePetId: save.activePetId ? save.activePetId.slice(0, 64) : null,
+    onlineEnemyKills: sanitizeOnlineEnemyKills(save.onlineEnemyKills),
+    farmStats: sanitizeFarmStats(save.farmStats),
     pvp: {
       ...save.pvp,
       autoOpenRewardCards: Boolean(save.pvp.autoOpenRewardCards),
