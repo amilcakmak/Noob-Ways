@@ -52,9 +52,10 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
     settings: {
       language: 'en',
       theme: 'royal',
-      cameraMode: 'auto',
+      cameraMode: 'third_person',
       autoCameraTransition: true,
-      cameraZoom: 1.0,
+      cameraZoom: 1.65,
+      cameraDefaultV2Applied: true,
       quality: 'medium',
       particlesEnabled: true,
       showDamageNumbers: true,
@@ -134,7 +135,15 @@ export function migrateSave(raw: unknown, now = Date.now()): GameSaveData {
     ...src,
     version: CURRENT_SAVE_VERSION,
     profile: {...fallback.profile, ...src.profile},
-    settings: {...fallback.settings, ...src.settings},
+    settings: (() => {
+      const mergedSettings = {...fallback.settings, ...src.settings};
+      if (!src.settings?.cameraDefaultV2Applied) {
+        mergedSettings.cameraMode = 'third_person';
+        mergedSettings.cameraZoom = 1.65;
+        mergedSettings.cameraDefaultV2Applied = true;
+      }
+      return mergedSettings;
+    })(),
     economy: {
       ...fallback.economy,
       ...src.economy,

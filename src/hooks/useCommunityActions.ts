@@ -155,6 +155,42 @@ export function useCommunityActions({
     pushToast('Quest reward claimed!', 'gold');
   }, [pushToast, updateSave]);
 
+  const claimAllQuests = useCallback(() => {
+    let claimedCount = 0;
+    updateSave((prev) => {
+      const ready = QUEST_DEFINITIONS.filter(
+        (q) => !prev.quests.claimedIds.includes(q.id) && getQuestProgress(q, prev) >= q.target,
+      );
+      if (ready.length === 0) return prev;
+      let econ = prev.economy;
+      let heroBoxes = prev.heroBoxes;
+      const nextClaimed = [...prev.quests.claimedIds];
+      for (const q of ready) {
+        if (q.rewards.gold) econ = addCurrency(econ, 'gold', q.rewards.gold, `q_${q.id}`);
+        if (q.rewards.gems) econ = addCurrency(econ, 'gems', q.rewards.gems, `q_${q.id}`);
+        if (q.rewards.runeStones) econ = addCurrency(econ, 'runeStones', q.rewards.runeStones, `q_${q.id}`);
+        if (q.rewards.shards) econ = addCurrency(econ, 'heroShards', q.rewards.shards, `q_${q.id}`);
+        if (q.rewards.pvpTokens) econ = addCurrency(econ, 'pvpTokens', q.rewards.pvpTokens, `q_${q.id}`);
+        heroBoxes += q.rewards.heroBoxes ?? 0;
+        nextClaimed.push(q.id);
+      }
+      claimedCount = ready.length;
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        isTr
+          ? `${ready.length} görev ödülü toplandı!`
+          : `Claimed ${ready.length} quest rewards!`,
+        'gold',
+      );
+      return {
+        ...prev,
+        economy: econ,
+        heroBoxes,
+        quests: {...prev.quests, claimedIds: nextClaimed},
+      };
+    });
+    return claimedCount;
+  }, [pushToast, updateSave]);
 
   return {
     joinClan,
@@ -165,5 +201,6 @@ export function useCommunityActions({
     warStrikeClan,
     buyClanShopItem,
     claimQuest,
+    claimAllQuests,
   };
 }

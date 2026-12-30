@@ -1,4 +1,5 @@
 import {useCallback} from 'react';
+import {BALANCE} from '../config/balance';
 import type {AutoSellRules, GameSaveData, Rarity} from '../core/types';
 import {addCurrency, spendCurrency} from '../economy/economy';
 import {getEquippedItemIds, getNextInventoryUpgrade, getResolvedAutoSellRules} from '../inventory/inventorySystem';

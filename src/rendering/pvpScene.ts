@@ -9,6 +9,7 @@ import {getPvPStageDef, PVP_PORTAL_WALK_MS} from '../progression/pvpAdventure';
 import {buildPvPBiome, type BiomeHandle} from './pvpBiomes';
 import {buildPvPChest3D, type PvPChestRig} from './pvpChest3D';
 import {stepCapeSpring} from './capePhysics';
+import {computeSymmetricFormation} from './formation';
 import {buildEnemyModel, buildHeroModel, type CharacterRig} from './models';
 import {createProceduralTextures, type ProceduralTexturePack} from './textures';
 import {HERO_WEAPON_STYLE, resolveSkillVfxProfile, type WeaponAnimStyle} from './vfxProfiles';
@@ -24,18 +25,6 @@ export interface PvPSceneOptions {
   onProjectedLabels?: (labels: ProjectedLabel[]) => void;
   onChestCardsReady?: () => void;
 }
-
-const HERO_SLOTS: [number, number][] = [
-  [0, 3.1],
-  [-1.85, 4.0],
-  [1.85, 4.0],
-];
-
-const ENEMY_SLOTS: [number, number][] = [
-  [0, -2.5],
-  [-1.95, -3.5],
-  [1.95, -3.5],
-];
 
 const _v3A = new THREE.Vector3();
 const _v3B = new THREE.Vector3();
@@ -314,6 +303,16 @@ export class PvPSceneController {
       }
     }
 
+    const heroOrder = combat.units.filter((u) => u.isHero);
+    const enemyOrder = combat.units
+      .filter((u) => !u.isHero)
+      .sort((a, b) => Number(Boolean(b.isMajorBoss || b.isBoss)) - Number(Boolean(a.isMajorBoss || a.isBoss)));
+    const heroSlots = computeSymmetricFormation(heroOrder.length, 'hero');
+    const enemySlots = computeSymmetricFormation(enemyOrder.length, 'enemy');
+    const slotByUid = new Map<string, [number, number]>();
+    heroOrder.forEach((u, i) => slotByUid.set(u.uid, heroSlots[i]));
+    enemyOrder.forEach((u, i) => slotByUid.set(u.uid, enemySlots[i]));
+
     for (const unit of combat.units) {
       let rig = this.rigs.get(unit.uid);
       if (!rig) {
@@ -335,9 +334,7 @@ export class PvPSceneController {
         this.rigIdlePhase.set(unit.uid, unit.slotIndex * 1.15 + (unit.isHero ? 0 : 1.7));
       }
 
-      const slot = unit.isHero
-        ? HERO_SLOTS[unit.slotIndex % HERO_SLOTS.length]
-        : ENEMY_SLOTS[unit.slotIndex % ENEMY_SLOTS.length];
+      const slot = slotByUid.get(unit.uid) ?? [0, unit.isHero ? 3.2 : -2.5];
       let basePos = this.rigBasePos.get(unit.uid);
       if (!basePos) {
         basePos = new THREE.Vector3();

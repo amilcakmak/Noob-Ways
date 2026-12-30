@@ -681,6 +681,7 @@ export const EN: Record<string, string> = {
   hub_pvp_progress: 'PvP',
   hub_pending_loot: 'Pending Loot',
   hub_claimable: 'Claimable',
+  q_claim_all: 'Claim All',
   hub_no_clan: 'No clan',
   hub_cloud_connected: 'Connected',
   hub_cloud_guest: 'Guest',

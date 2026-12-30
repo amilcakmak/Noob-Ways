@@ -5,7 +5,7 @@ import type {QuestCategory} from '../../core/types';
 import {formatCompact} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
-import {getQuestProgress} from '../../progression/questSystem';
+import {getClaimableQuestCount, getQuestProgress} from '../../progression/questSystem';
 
 interface Props {
   engine: ReturnType<typeof useGameEngine>;
@@ -22,9 +22,28 @@ export const QuestsPanel: React.FC<Props> = ({
 }) => {
   const {save} = engine;
   const lang = save.settings.language;
+  const totalClaimable = getClaimableQuestCount(save);
 
   return (
     <div className="space-y-2.5">
+      {totalClaimable > 0 && (
+        <div
+          className="nw-panel rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+          style={{borderColor: 'var(--nw-heal)'}}
+        >
+          <span className="font-mono-num text-[11px] font-semibold" style={{color: 'var(--nw-heal)'}}>
+            {totalClaimable} {t(lang, 'hub_claimable')}
+          </span>
+          <button
+            type="button"
+            onClick={() => engine.claimAllQuests()}
+            className="nw-btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0"
+          >
+            {t(lang, 'q_claim_all')}
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-4 gap-1">
         {(['main', 'daily', 'achievement', 'event'] as QuestCategory[]).map((c) => (
           <button

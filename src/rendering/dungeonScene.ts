@@ -9,6 +9,7 @@ import type {CameraMode, CombatState, GraphicsQuality, ThemeId} from '../core/ty
 import {generateDungeonLayout} from '../dungeon/dungeonGenerator';
 import {SCENE_THEMES} from '../themes';
 import {stepCapeSpring} from './capePhysics';
+import {computeSymmetricFormation} from './formation';
 import {SHARED_GEO, buildEnemyModel, buildHeroModel, buildPetModel, type CharacterRig} from './models';
 import {createProceduralTextures, type ProceduralTexturePack} from './textures';
 import {
@@ -80,23 +81,6 @@ export interface DungeonSceneOptions {
   onProjectedLabels?: (labels: ProjectedLabel[]) => void;
   onButterflyAnchor?: (anchor: ButterflyAnchor | null) => void;
 }
-
-const HERO_SLOTS: [number, number][] = [
-  [0, 3.2],
-  [-1.95, 4.1],
-  [1.95, 4.1],
-];
-
-const ENEMY_SLOTS: [number, number][] = [
-  [0, -2.5],
-  [-1.9, -3.4],
-  [1.9, -3.4],
-  [-0.95, -4.8],
-  [0.95, -4.8],
-  [-2.6, -5.2],
-  [2.6, -5.2],
-  [0, -6.2],
-];
 
 // Pre-allocated scratch math helpers (zero GC inside animation loop)
 const _v3A = new THREE.Vector3();
@@ -419,9 +403,9 @@ export class DungeonSceneController {
   private attackLunge = new Map<string, number>();
   private attackStyle = new Map<string, WeaponAnimStyle>();
   private hitFlash = new Map<string, number>();
-  private cameraMode: CameraMode = 'auto';
+  private cameraMode: CameraMode = 'third_person';
   private autoCameraTransition = true;
-  private cameraZoom = 1.0;
+  private cameraZoom = 1.65;
   private partySize = 2;
   private onProjectedLabels?: (labels: ProjectedLabel[]) => void;
   private onButterflyAnchor?: (anchor: ButterflyAnchor | null) => void;
@@ -659,7 +643,7 @@ export class DungeonSceneController {
   }
 
   resetCamera() {
-    this.cameraZoom = 1.0;
+    this.cameraZoom = 1.65;
     _curLookAt.set(0, 1.0, -0.5);
   }
 
@@ -788,8 +772,16 @@ export class DungeonSceneController {
       this.petWarpT = 0;
     }
 
-    let heroIdx = 0;
-    let enemyIdx = 0;
+    const heroOrder = combat.units.filter((u) => u.isHero);
+    const enemyOrder = combat.units
+      .filter((u) => !u.isHero)
+      .sort((a, b) => Number(Boolean(b.isMajorBoss || b.isBoss)) - Number(Boolean(a.isMajorBoss || a.isBoss)));
+    const heroSlots = computeSymmetricFormation(heroOrder.length, 'hero');
+    const enemySlots = computeSymmetricFormation(enemyOrder.length, 'enemy');
+    const slotByUid = new Map<string, [number, number]>();
+    heroOrder.forEach((u, i) => slotByUid.set(u.uid, heroSlots[i]));
+    enemyOrder.forEach((u, i) => slotByUid.set(u.uid, enemySlots[i]));
+
     for (const unit of combat.units) {
       let rig = this.rigs.get(unit.uid);
       if (!rig) {
@@ -822,9 +814,7 @@ export class DungeonSceneController {
         this.rigs.set(unit.uid, rig);
       }
 
-      const slot = unit.isHero
-        ? HERO_SLOTS[Math.min(heroIdx++, HERO_SLOTS.length - 1)]
-        : ENEMY_SLOTS[Math.min(enemyIdx++, ENEMY_SLOTS.length - 1)];
+      const slot = slotByUid.get(unit.uid) ?? [0, unit.isHero ? 3.2 : -2.5];
 
       const exploreOffset = combat.phase === 'exploring' && unit.isHero ? 1.8 : 0;
       rig.root.userData.homeX = slot[0];

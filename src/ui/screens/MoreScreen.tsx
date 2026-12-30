@@ -327,58 +327,119 @@ export const MoreScreen: React.FC<{
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {moduleCards.map(({id, icon: Icon, title, subtitle, metric, accent}) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setSection(id)}
-                    className="nw-panel rounded-2xl p-3.5 text-left flex flex-col justify-between gap-3 min-h-[126px] transition-transform duration-150 active:scale-[0.98]"
-                    style={{
-                      borderColor:
-                        id === 'quests' && claimable > 0
-                          ? 'var(--nw-heal)'
-                          : 'var(--nw-border)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2 w-full">
+                {moduleCards.map(({id, icon: Icon, title, subtitle, metric, accent}) => {
+                  const showClaimAll = id === 'quests' && claimable > 0;
+                  if (showClaimAll) {
+                    return (
                       <div
-                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                        key={id}
+                        className="nw-panel rounded-2xl p-3.5 text-left flex flex-col justify-between gap-3 min-h-[126px]"
+                        style={{borderColor: 'var(--nw-heal)'}}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSection(id)}
+                          className="w-full text-left flex flex-col gap-3 flex-1 min-w-0 transition-opacity duration-150 active:opacity-80"
+                        >
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <div
+                              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: 'var(--nw-bg-elevated)',
+                                color: accent,
+                              }}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <ChevronRight
+                              className="w-4 h-4 shrink-0"
+                              style={{color: 'var(--nw-text-muted)'}}
+                            />
+                          </div>
+
+                          <div className="space-y-1 min-w-0 w-full">
+                            <div className="font-display text-sm font-bold truncate">
+                              {title}
+                            </div>
+                            <div
+                              className="text-[11px] leading-snug line-clamp-2"
+                              style={{color: 'var(--nw-text-muted)'}}
+                            >
+                              {subtitle}
+                            </div>
+                          </div>
+                        </button>
+
+                        <div
+                          className="pt-2 border-t w-full flex items-center justify-between gap-1.5"
+                          style={{borderColor: 'var(--nw-border)'}}
+                        >
+                          <span
+                            className="font-mono-num text-[10.5px] font-semibold truncate"
+                            style={{color: 'var(--nw-heal)'}}
+                          >
+                            {metric}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => engine.claimAllQuests()}
+                            className="nw-btn-primary px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap shrink-0"
+                          >
+                            {t(lang, 'q_claim_all')}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSection(id)}
+                      className="nw-panel rounded-2xl p-3.5 text-left flex flex-col justify-between gap-3 min-h-[126px] transition-transform duration-150 active:scale-[0.98]"
+                      style={{borderColor: 'var(--nw-border)'}}
+                    >
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <div
+                          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: 'var(--nw-bg-elevated)',
+                            color: accent,
+                          }}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <ChevronRight
+                          className="w-4 h-4 shrink-0"
+                          style={{color: 'var(--nw-text-muted)'}}
+                        />
+                      </div>
+
+                      <div className="space-y-1 min-w-0 w-full">
+                        <div className="font-display text-sm font-bold truncate">
+                          {title}
+                        </div>
+                        <div
+                          className="text-[11px] leading-snug line-clamp-2"
+                          style={{color: 'var(--nw-text-muted)'}}
+                        >
+                          {subtitle}
+                        </div>
+                      </div>
+
+                      <div
+                        className="font-mono-num text-[11px] font-semibold truncate pt-2 border-t w-full"
                         style={{
-                          backgroundColor: 'var(--nw-bg-elevated)',
-                          color: accent,
+                          borderColor: 'var(--nw-border)',
+                          color: 'var(--nw-accent)',
                         }}
                       >
-                        <Icon className="w-4 h-4" />
+                        {metric}
                       </div>
-                      <ChevronRight
-                        className="w-4 h-4 shrink-0"
-                        style={{color: 'var(--nw-text-muted)'}}
-                      />
-                    </div>
-
-                    <div className="space-y-1 min-w-0 w-full">
-                      <div className="font-display text-sm font-bold truncate">
-                        {title}
-                      </div>
-                      <div
-                        className="text-[11px] leading-snug line-clamp-2"
-                        style={{color: 'var(--nw-text-muted)'}}
-                      >
-                        {subtitle}
-                      </div>
-                    </div>
-
-                    <div
-                      className="font-mono-num text-[11px] font-semibold truncate pt-2 border-t w-full"
-                      style={{
-                        borderColor: 'var(--nw-border)',
-                        color: id === 'quests' && claimable > 0 ? 'var(--nw-heal)' : 'var(--nw-accent)',
-                      }}
-                    >
-                      {metric}
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

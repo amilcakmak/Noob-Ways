@@ -681,6 +681,7 @@ export const TR: Record<string, string> = {
   hub_pvp_progress: 'PvP',
   hub_pending_loot: 'Bekleyen Ganimet',
   hub_claimable: 'Alınabilir',
+  q_claim_all: 'Tümünü Al',
   hub_no_clan: 'Klan yok',
   hub_cloud_connected: 'Bağlı',
   hub_cloud_guest: 'Misafir',

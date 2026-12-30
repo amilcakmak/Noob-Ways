@@ -653,6 +653,7 @@ export interface SettingsState {
   cameraMode: CameraMode;
   autoCameraTransition: boolean;
   cameraZoom: number; // 0.65..1.65
+  cameraDefaultV2Applied?: boolean;
   quality: GraphicsQuality;
   particlesEnabled: boolean;
   showDamageNumbers: boolean;

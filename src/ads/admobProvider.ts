@@ -37,6 +37,12 @@ export interface NativeAdMobBridge {
     immersiveMode?: boolean;
   }): Promise<unknown>;
   showRewardInterstitialAd?(options?: {adId?: string}): Promise<AdMobRewardItem | null | undefined>;
+  prepareRewardVideoAd?(options: {
+    adId: string;
+    isTesting?: boolean;
+    immersiveMode?: boolean;
+  }): Promise<unknown>;
+  showRewardVideoAd?(options?: {adId?: string}): Promise<AdMobRewardItem | null | undefined>;
 }
 
 declare global {
@@ -69,6 +75,12 @@ export function isValidPvPCooldownReward(reward: AdMobRewardItem | null | undefi
   return amount >= 1 && (type === 'azaltici' || type === 'reward');
 }
 
+export function isValidRewardedVideoReward(reward: AdMobRewardItem | null | undefined): boolean {
+  if (!reward) return false;
+  const amount = typeof reward.amount === 'number' ? reward.amount : 0;
+  return Number.isFinite(amount) && amount >= 1;
+}
+
 export type RewardedShowResult = 'completed' | 'cancelled' | 'unavailable';
 
 export interface AdMobRuntimeController {
@@ -77,6 +89,7 @@ export interface AdMobRuntimeController {
   readonly configured: {
     readonly appId: boolean;
     readonly pvpCooldownReducer: boolean;
+    readonly rewarded: boolean;
     readonly appOpen: boolean;
     readonly banner: boolean;
   };
@@ -86,6 +99,7 @@ export interface AdMobRuntimeController {
   showBanner(): Promise<boolean>;
   hideBanner(): Promise<void>;
   showPvPCooldownRewardedInterstitial(): Promise<RewardedShowResult>;
+  showRewardedVideo(): Promise<RewardedShowResult>;
 }
 
 export function createAdMobController(
@@ -95,6 +109,7 @@ export function createAdMobController(
   const configured = {
     appId: config.isAppIdValid,
     pvpCooldownReducer: isValidAdMobUnitId(config.pvpCooldownReducer.id),
+    rewarded: isValidAdMobUnitId(config.rewarded.id),
     appOpen: isValidAdMobUnitId(config.appOpen.id),
     banner: isValidAdMobUnitId(config.banner.id),
   };
@@ -224,6 +239,29 @@ export function createAdMobController(
     }
   };
 
+  const showRewardedVideo = async (): Promise<RewardedShowResult> => {
+    if (!configured.rewarded) return 'unavailable';
+    const bridge = getBridge();
+    if (!bridge || typeof bridge.showRewardVideoAd !== 'function') return 'unavailable';
+    const ready = await initialize();
+    if (!ready) return 'unavailable';
+    try {
+      if (typeof bridge.prepareRewardVideoAd === 'function') {
+        await bridge.prepareRewardVideoAd({
+          adId: config.rewarded.id,
+          isTesting: config.isTesting,
+          immersiveMode: true,
+        });
+      }
+      const reward = await bridge.showRewardVideoAd({
+        adId: config.rewarded.id,
+      });
+      return isValidRewardedVideoReward(reward) ? 'completed' : 'cancelled';
+    } catch {
+      return 'unavailable';
+    }
+  };
+
   return {
     get isLiveNative() {
       return canUseLiveSdk();
@@ -238,5 +276,6 @@ export function createAdMobController(
     showBanner,
     hideBanner,
     showPvPCooldownRewardedInterstitial,
+    showRewardedVideo,
   };
 }

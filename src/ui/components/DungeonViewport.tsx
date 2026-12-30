@@ -502,7 +502,7 @@ export const DungeonViewport: React.FC<{
                   tabIndex={cameraPanelOpen ? 0 : -1}
                   onClick={(e) => {
                     e.stopPropagation();
-                    engine.setSetting('cameraZoom', 1.0);
+                    engine.setSetting('cameraZoom', 1.65);
                     controllerRef.current?.resetCamera();
                   }}
                   className="p-1 rounded shrink-0 hover:opacity-100 opacity-80"

@@ -1,11 +1,12 @@
 import {describe, expect, it, vi} from 'vitest';
 import {isValidAdMobAppId, isValidAdMobUnitId, parseAdMobConfig} from '../ads/adConfig';
-import {APP_OPEN_MIN_INTERVAL_MS, isValidPvPCooldownReward, type NativeAdMobBridge} from '../ads/admobProvider';
+import {APP_OPEN_MIN_INTERVAL_MS, isValidPvPCooldownReward, isValidRewardedVideoReward, type NativeAdMobBridge} from '../ads/admobProvider';
 import {createAdServiceProvider} from '../ads/adService';
 
 const SAMPLE_CONFIG = parseAdMobConfig({
   VITE_ADMOB_APP_ID: 'ca-app-pub-1234567890123456~1234567890',
   VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: 'ca-app-pub-1234567890123456/1111111111',
+  VITE_ADMOB_REWARDED_ID: 'ca-app-pub-1234567890123456/4444444444',
   VITE_ADMOB_APP_OPEN_ID: 'ca-app-pub-1234567890123456/2222222222',
   VITE_ADMOB_BANNER_ID: 'ca-app-pub-1234567890123456/3333333333',
   VITE_ADMOB_TESTING: 'true',
@@ -27,12 +28,14 @@ describe('AdMob config validation & runtime adapter', () => {
     expect(provider.isLiveNative).toBe(false);
     expect(provider.configured.appId).toBe(true);
     expect(provider.configured.pvpCooldownReducer).toBe(true);
+    expect(provider.configured.rewarded).toBe(true);
     expect(provider.configured.appOpen).toBe(true);
     expect(provider.configured.banner).toBe(true);
     expect(await provider.initialize()).toBe(false);
     expect(await provider.showAppOpen(10_000)).toBe(false);
     expect(await provider.showBanner('pvp_entry')).toBe(false);
     expect(await provider.showRewarded('pvp_chest_cooldown')).toBe('unavailable');
+    expect(await provider.showRewarded('ad_butterfly')).toBe('unavailable');
   });
 
   it('verifies earned reward payload (azaltici x1) for PvP cooldown rewarded interstitial', async () => {
@@ -58,8 +61,33 @@ describe('AdMob config validation & runtime adapter', () => {
       immersiveMode: true,
     });
     expect(await provider.showRewarded('pvp_chest_cooldown')).toBe('cancelled');
-    // Unconfigured rewarded formats must not reuse the PvP cooldown unit.
+    // Without reward video bridge methods, butterfly stays unavailable and never reuses PvP unit.
     expect(await provider.showRewarded('ad_butterfly')).toBe('unavailable');
+  });
+
+  it('routes butterfly and other rewarded placements to the dedicated Rewarded Video unit', async () => {
+    expect(isValidRewardedVideoReward({type: 'coins', amount: 1})).toBe(true);
+    expect(isValidRewardedVideoReward({type: 'coins', amount: 0})).toBe(false);
+    expect(isValidRewardedVideoReward(null)).toBe(false);
+
+    const bridge: NativeAdMobBridge = {
+      initialize: vi.fn(async () => {}),
+      prepareRewardVideoAd: vi.fn(async () => {}),
+      showRewardVideoAd: vi
+        .fn()
+        .mockResolvedValueOnce({type: 'coins', amount: 10})
+        .mockResolvedValueOnce(null),
+      showRewardInterstitialAd: vi.fn(),
+    };
+    const provider = createAdServiceProvider(SAMPLE_CONFIG, bridge);
+    expect(await provider.showRewarded('ad_butterfly')).toBe('completed');
+    expect(bridge.prepareRewardVideoAd).toHaveBeenCalledWith({
+      adId: SAMPLE_CONFIG.rewarded.id,
+      isTesting: true,
+      immersiveMode: true,
+    });
+    expect(bridge.showRewardInterstitialAd).not.toHaveBeenCalled();
+    expect(await provider.showRewarded('dungeon_milestone')).toBe('cancelled');
   });
 
   it('enforces App Open cooldown and Banner placement rules on native bridge', async () => {

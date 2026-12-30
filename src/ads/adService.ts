@@ -23,6 +23,7 @@ export interface AdProvider {
   readonly configured: {
     readonly appId: boolean;
     readonly pvpCooldownReducer: boolean;
+    readonly rewarded: boolean;
     readonly appOpen: boolean;
     readonly banner: boolean;
   };
@@ -46,6 +47,7 @@ export const UnavailableAdProvider: AdProvider = {
   configured: {
     appId: false,
     pvpCooldownReducer: false,
+    rewarded: false,
     appOpen: false,
     banner: false,
   },
@@ -103,8 +105,7 @@ export function createAdServiceProvider(
       if (placement === 'pvp_chest_cooldown') {
         return admob.showPvPCooldownRewardedInterstitial();
       }
-      // Other rewarded placements require their own dedicated AdMob Rewarded unit ID.
-      return 'unavailable';
+      return admob.showRewardedVideo();
     },
   };
 }

@@ -1,7 +1,7 @@
 export interface AdMobUnitConfig {
   readonly id: string;
   readonly name: string;
-  readonly format: 'rewarded_interstitial' | 'app_open' | 'banner';
+  readonly format: 'rewarded_interstitial' | 'rewarded' | 'app_open' | 'banner';
   readonly rewardAmount?: number;
   readonly rewardType?: string;
 }
@@ -11,6 +11,7 @@ export interface AdMobConfig {
   readonly isTesting: boolean;
   readonly isAppIdValid: boolean;
   readonly pvpCooldownReducer: AdMobUnitConfig;
+  readonly rewarded: AdMobUnitConfig;
   readonly appOpen: AdMobUnitConfig;
   readonly banner: AdMobUnitConfig;
 }
@@ -19,6 +20,7 @@ const ADMOB_APP_ID_RE = /^ca-app-pub-\d{16}~\d{10}$/;
 const ADMOB_UNIT_ID_RE = /^ca-app-pub-\d{16}\/\d{10}$/;
 const TEST_AD_UNITS = {
   pvpCooldownReducer: 'ca-app-pub-3940256099942544/5354046379',
+  rewarded: 'ca-app-pub-3940256099942544/5224354917',
   appOpen: 'ca-app-pub-3940256099942544/9257395921',
   banner: 'ca-app-pub-3940256099942544/9214589741',
 } as const;
@@ -53,6 +55,11 @@ export function parseAdMobConfig(env: Record<string, string | boolean | undefine
       format: 'rewarded_interstitial',
       rewardAmount: 1,
       rewardType: 'azaltici',
+    },
+    rewarded: {
+      id: str('VITE_ADMOB_REWARDED_ID') || (isTesting ? TEST_AD_UNITS.rewarded : ''),
+      name: 'Noob Ways Ödüllü Video',
+      format: 'rewarded',
     },
     appOpen: {
       id: str('VITE_ADMOB_APP_OPEN_ID') || (isTesting ? TEST_AD_UNITS.appOpen : ''),
