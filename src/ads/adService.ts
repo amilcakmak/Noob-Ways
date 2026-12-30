@@ -27,6 +27,7 @@ export interface AdProvider {
     readonly banner: boolean;
   };
   initialize(): Promise<boolean>;
+  showPrivacyOptionsForm(): Promise<boolean>;
   showAppOpen(now?: number): Promise<boolean>;
   showBanner(placement: BannerPlacement): Promise<boolean>;
   hideBanner(): Promise<void>;
@@ -49,6 +50,9 @@ export const UnavailableAdProvider: AdProvider = {
     banner: false,
   },
   async initialize() {
+    return false;
+  },
+  async showPrivacyOptionsForm() {
     return false;
   },
   async showAppOpen() {
@@ -84,6 +88,7 @@ export function createAdServiceProvider(
     },
     configured: admob.configured,
     initialize: () => admob.initialize(),
+    showPrivacyOptionsForm: () => admob.showPrivacyOptionsForm(),
     showAppOpen: (now?: number) => admob.showAppOpen(now),
     showBanner: async (placement: BannerPlacement) => {
       if (!canShowBanner(placement)) return false;

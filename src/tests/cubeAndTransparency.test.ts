@@ -78,7 +78,7 @@ describe('Phase 1 — Cube Synthesis, Furnace XP & Transparency', () => {
     expect(result.cubeXpGain).toBe(preview.cubeXpGain);
   });
 
-  it('performs 9→1 synthesis with +1 level, higher Cube XP, and 35% double-tier jump', () => {
+  it('performs 9→1 synthesis with +1 level, higher Cube XP, and 15% double-tier jump', () => {
     const items: EquipmentItem[] = Array.from({length: 9}, (_, idx) =>
       makeItem({id: `c_${idx}`, rarity: 'common', level: 10}),
     );

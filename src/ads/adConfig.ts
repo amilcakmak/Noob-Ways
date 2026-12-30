@@ -17,6 +17,11 @@ export interface AdMobConfig {
 
 const ADMOB_APP_ID_RE = /^ca-app-pub-\d{16}~\d{10}$/;
 const ADMOB_UNIT_ID_RE = /^ca-app-pub-\d{16}\/\d{10}$/;
+const TEST_AD_UNITS = {
+  pvpCooldownReducer: 'ca-app-pub-3940256099942544/5354046379',
+  appOpen: 'ca-app-pub-3940256099942544/9257395921',
+  banner: 'ca-app-pub-3940256099942544/9214589741',
+} as const;
 
 export function isValidAdMobAppId(value: string): boolean {
   return ADMOB_APP_ID_RE.test(value.trim());
@@ -34,26 +39,28 @@ export function parseAdMobConfig(env: Record<string, string | boolean | undefine
 
   const appId = str('VITE_ADMOB_APP_ID');
   const rawTesting = env.VITE_ADMOB_TESTING;
-  const isTesting = rawTesting === true || String(rawTesting).toLowerCase() === 'true';
+  const isTesting = rawTesting === undefined || rawTesting === ''
+    ? env.DEV === true
+    : rawTesting === true || String(rawTesting).toLowerCase() === 'true';
 
   return {
     appId,
     isTesting,
     isAppIdValid: isValidAdMobAppId(appId),
     pvpCooldownReducer: {
-      id: str('VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN'),
+      id: str('VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN') || (isTesting ? TEST_AD_UNITS.pvpCooldownReducer : ''),
       name: 'Noob Ways PVP Süre Azaltıcı',
       format: 'rewarded_interstitial',
       rewardAmount: 1,
       rewardType: 'azaltici',
     },
     appOpen: {
-      id: str('VITE_ADMOB_APP_OPEN_ID'),
+      id: str('VITE_ADMOB_APP_OPEN_ID') || (isTesting ? TEST_AD_UNITS.appOpen : ''),
       name: 'Noob Ways Uygulama Açıldı',
       format: 'app_open',
     },
     banner: {
-      id: str('VITE_ADMOB_BANNER_ID'),
+      id: str('VITE_ADMOB_BANNER_ID') || (isTesting ? TEST_AD_UNITS.banner : ''),
       name: 'Noob Ways Banner',
       format: 'banner',
     },

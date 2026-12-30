@@ -8,11 +8,18 @@ export interface AdMobRewardItem {
 }
 
 /**
- * Runtime contract matching @capacitor-community/admob v9+
+ * Runtime contract matching @capacitor-community/admob v8+
  * or a native Android/iOS WebView bridge exposing Google Mobile Ads SDK.
  */
 export interface NativeAdMobBridge {
   initialize?(options?: {initializeForTesting?: boolean; testingDevices?: string[]}): Promise<void>;
+  requestConsentInfo?(): Promise<{
+    status?: string;
+    isConsentFormAvailable?: boolean;
+    canRequestAds?: boolean;
+  }>;
+  showConsentForm?(): Promise<{canRequestAds?: boolean}>;
+  showPrivacyOptionsForm?(): Promise<void>;
   showBanner?(options: {
     adId: string;
     adSize?: BannerAdSize;
@@ -74,6 +81,7 @@ export interface AdMobRuntimeController {
     readonly banner: boolean;
   };
   initialize(): Promise<boolean>;
+  showPrivacyOptionsForm(): Promise<boolean>;
   showAppOpen(now?: number): Promise<boolean>;
   showBanner(): Promise<boolean>;
   hideBanner(): Promise<void>;
@@ -98,17 +106,37 @@ export function createAdMobController(
   const getBridge = (): NativeAdMobBridge | null =>
     bridgeOverride !== undefined ? bridgeOverride : detectNativeAdMobBridge();
 
-  const canUseLiveSdk = (): boolean => Boolean(getBridge() && configured.appId);
+  const canUseLiveSdk = (): boolean => Boolean(getBridge());
 
   const initialize = async (): Promise<boolean> => {
     const bridge = getBridge();
-    if (!bridge || !configured.appId) return false;
+    if (!bridge) return false;
     if (initialized) return true;
     try {
+      if (bridge.requestConsentInfo) {
+        let consent = await bridge.requestConsentInfo();
+        if (consent.isConsentFormAvailable && consent.status === 'REQUIRED') {
+          if (!bridge.showConsentForm) return false;
+          consent = await bridge.showConsentForm();
+        }
+        if (consent.canRequestAds !== true) return false;
+      }
       if (typeof bridge.initialize === 'function') {
         await bridge.initialize({initializeForTesting: config.isTesting});
       }
       initialized = true;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const showPrivacyOptionsForm = async (): Promise<boolean> => {
+    const bridge = getBridge();
+    if (!bridge?.showPrivacyOptionsForm) return false;
+    try {
+      if (bridge.requestConsentInfo) await bridge.requestConsentInfo();
+      await bridge.showPrivacyOptionsForm();
       return true;
     } catch {
       return false;
@@ -205,6 +233,7 @@ export function createAdMobController(
     },
     configured,
     initialize,
+    showPrivacyOptionsForm,
     showAppOpen,
     showBanner,
     hideBanner,

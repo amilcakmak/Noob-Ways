@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {BarChart3, Coins, Skull, Trash2, TrendingUp} from 'lucide-react';
+import {BarChart3, Coins, Repeat2, Skull, Trash2, TrendingUp} from 'lucide-react';
 import {formatCompact} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
@@ -34,20 +34,40 @@ export const FarmPlannerPanel: React.FC<{engine: ReturnType<typeof useGameEngine
               {t(lang, 'farm_subtitle')}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={summary.rows.length === 0}
-            onClick={() => engine.clearFarmStats()}
-            className="min-h-[34px] px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 disabled:opacity-40 shrink-0"
-            style={{
-              backgroundColor: 'var(--nw-bg-elevated)',
-              borderColor: 'var(--nw-border)',
-              color: 'var(--nw-text-muted)',
-            }}
-          >
-            <Trash2 className="w-3 h-3" />
-            <span>{t(lang, 'farm_clear_data')}</span>
-          </button>
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <button
+              type="button"
+              aria-pressed={engine.repeatFarmFloor}
+              onClick={engine.toggleRepeatFarmFloor}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1"
+              style={{
+                backgroundColor: engine.repeatFarmFloor ? 'var(--nw-accent)' : 'var(--nw-bg-elevated)',
+                borderColor: engine.repeatFarmFloor ? 'var(--nw-accent)' : 'var(--nw-border)',
+                color: engine.repeatFarmFloor ? '#0b0a12' : 'var(--nw-text-muted)',
+              }}
+            >
+              <Repeat2 className="w-3 h-3" />
+              <span>{t(lang, 'farm_repeat_floor')}</span>
+              <span>{t(lang, engine.repeatFarmFloor ? 'farm_repeat_on' : 'farm_repeat_off')}</span>
+            </button>
+            <span className="max-w-40 text-right text-[9px] leading-tight" style={{color: 'var(--nw-text-muted)'}}>
+              {t(lang, 'farm_repeat_floor_note')}
+            </span>
+            <button
+              type="button"
+              disabled={summary.rows.length === 0}
+              onClick={() => engine.clearFarmStats()}
+              className="min-h-[30px] px-2 rounded-lg border text-[10px] font-semibold flex items-center gap-1 disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--nw-bg-elevated)',
+                borderColor: 'var(--nw-border)',
+                color: 'var(--nw-text-muted)',
+              }}
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>{t(lang, 'farm_clear_data')}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>

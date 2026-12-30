@@ -25,6 +25,7 @@ import {
   uploadCloudSave,
 } from '../../cloud/cloudSync';
 import {useFirebase} from '../../cloud/FirebaseProvider';
+import {adProvider} from '../../ads/adService';
 import type {GraphicsQuality, QuestCategory} from '../../core/types';
 import {formatCompact, formatDuration} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
@@ -827,6 +828,16 @@ export const MoreScreen: React.FC<{
                     </button>
                     <PWAInstallButton lang={lang} />
                   </div>
+                  {adProvider.isLiveNative && (
+                    <button
+                      type="button"
+                      onClick={() => void adProvider.showPrivacyOptionsForm()}
+                      className="nw-btn-secondary w-full min-h-[40px] rounded-xl text-[11px] font-semibold flex items-center justify-center gap-2"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      {t(lang, 'set_privacy_options')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
