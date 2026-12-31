@@ -5,6 +5,9 @@ import {useGameEngine} from '../hooks/useGameEngine';
 import {t} from '../localization';
 import {getClaimableQuestCount} from '../progression/questSystem';
 import {DungeonViewport} from './components/DungeonViewport';
+import {GlowingTrophyButton} from './components/GlowingTrophyButton';
+import {LaunchAuthModal} from './components/LaunchAuthModal';
+import {LeaderboardModal} from './components/LeaderboardModal';
 import {LootCardDeckOverlay} from './components/LootCardDeckOverlay';
 import {Modal} from './components/Modal';
 import {OfflineIndicator} from './components/PWAControls';
@@ -27,19 +30,24 @@ export const AppShell: React.FC = () => {
   const [moreSection, setMoreSection] = useState<MoreSection>('overview');
   const [questCat, setQuestCat] = useState<QuestCategory>('main');
   const [questsFloatingOpen, setQuestsFloatingOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<HeroId | null>(null);
   const {save, loaded} = engine;
   const lang = save.settings.language;
   const isQuartz = save.settings.theme === 'quartz';
   const claimableQuests = getClaimableQuestCount(save);
   const pendingLootCount = save.inventory.pendingLootQueue?.length ?? 0;
+  const onboardingOpen = !save.profile.onboardingCompleted;
   const tutorialActive =
+    !onboardingOpen &&
     !save.profile.tutorialCompleted &&
     save.profile.tutorialStep >= 0 &&
     save.profile.tutorialStep < 5;
-  const offlinePending = Boolean(save.offline.pending && !save.offline.pending.claimed);
+  const offlinePending = !onboardingOpen && Boolean(save.offline.pending && !save.offline.pending.claimed);
   const canShowLootDeck =
     tab === 'dungeon' &&
+    !onboardingOpen &&
+    !leaderboardOpen &&
     !engine.pvpAdventure &&
     !engine.pvpChestModal &&
     !questsFloatingOpen &&
@@ -142,8 +150,14 @@ export const AppShell: React.FC = () => {
           <span className="font-display text-sm font-bold tracking-wide whitespace-nowrap shrink-0" style={{color: 'var(--nw-accent)'}}>
             {t(lang, 'app_title')}
           </span>
-          <ResourceBar economy={save.economy} compact={true} />
-          <OfflineIndicator lang={lang} />
+          <div className="flex items-center gap-2 min-w-0">
+            <ResourceBar economy={save.economy} compact={true} />
+            <GlowingTrophyButton
+              onClick={() => setLeaderboardOpen(true)}
+              ariaLabel={t(lang, 'lb_title')}
+            />
+            <OfflineIndicator lang={lang} />
+          </div>
         </header>
 
         {/* Main Viewport Area */}
@@ -350,10 +364,10 @@ export const AppShell: React.FC = () => {
           </div>
         </Modal>
 
-        {/* Interactive First-Time Tutorial */}
+        {/* Interactive First-Time Tutorial (after launch onboarding completes) */}
         <TutorialOverlay
           step={save.profile.tutorialStep}
-          completed={save.profile.tutorialCompleted}
+          completed={onboardingOpen || save.profile.tutorialCompleted}
           lang={lang}
           onSkip={() => engine.setTutorialStep(5, true)}
           onNext={() => {
@@ -362,6 +376,16 @@ export const AppShell: React.FC = () => {
           }}
         />
       </div>
+
+      {/* Online Firebase Leaderboard & Single-Card Player Profile Modal */}
+      <LeaderboardModal
+        open={leaderboardOpen}
+        engine={engine}
+        onClose={() => setLeaderboardOpen(false)}
+      />
+
+      {/* Immediate Launch Mandatory Username + Google / Guest / Email Auth Modal */}
+      <LaunchAuthModal open={onboardingOpen} engine={engine} />
 
       {/* Isolated 5-Stage PvP Special World Overlay */}
       {engine.pvpAdventure && <PvPWorldOverlay engine={engine} />}

@@ -1,6 +1,6 @@
-import {useCallback} from 'react';
+import {useCallback, type MutableRefObject} from 'react';
 import {HERO_IDS} from '../config/heroes';
-import type {EquipSlot, GameSaveData, HeroId} from '../core/types';
+import type {EquipSlot, EquipmentItem, GameSaveData, HeroId} from '../core/types';
 import {addCurrency, spendCurrency} from '../economy/economy';
 import {findBestAutoEquipForHero, getUpgradeCost, upgradeEquipment} from '../equipment/equipmentSystem';
 import {getEquippedItemIds, isItemProtected} from '../inventory/inventorySystem';
@@ -11,9 +11,11 @@ type ToastTone = 'info' | 'gold' | 'danger' | 'heal';
 export function useGearActions({
   updateSave,
   pushToast,
+  saveRef,
 }: {
   updateSave: SaveUpdater;
   pushToast: (text: string, tone?: ToastTone) => void;
+  saveRef?: MutableRefObject<GameSaveData>;
 }) {
   const equipItem = useCallback((heroId: HeroId, itemId: string) => {
     updateSave((prev) => {
@@ -55,7 +57,17 @@ export function useGearActions({
     pushToast('Best available gear equipped (free).', 'heal');
   }, [pushToast, updateSave]);
 
-  const upgradeGearItem = useCallback((itemId: string) => {
+  const upgradeGearItem = useCallback((itemId: string): {ok: boolean; item?: EquipmentItem} => {
+    let resultItem: EquipmentItem | undefined;
+    if (saveRef) {
+      const current = saveRef.current;
+      const idx = current.inventory.items.findIndex((i) => i.id === itemId);
+      if (idx < 0) return {ok: false};
+      const item = current.inventory.items[idx];
+      const cost = getUpgradeCost(item);
+      if (current.economy.currencies.gold < cost) return {ok: false};
+      resultItem = upgradeEquipment(item);
+    }
     updateSave((prev) => {
       const idx = prev.inventory.items.findIndex((i) => i.id === itemId);
       if (idx < 0) return prev;
@@ -64,7 +76,8 @@ export function useGearActions({
       const sp = spendCurrency(prev.economy, 'gold', cost, `up_eq_${itemId}`);
       if (!sp.ok) return prev;
       const nextItems = [...prev.inventory.items];
-      nextItems[idx] = upgradeEquipment(item);
+      nextItems[idx] = resultItem ?? upgradeEquipment(item);
+      resultItem = nextItems[idx];
       const dailyCounters = {...prev.quests.dailyCounters};
       dailyCounters.upgrades_done = (dailyCounters.upgrades_done ?? 0) + 1;
       return {
@@ -78,7 +91,8 @@ export function useGearActions({
         },
       };
     });
-  }, [updateSave]);
+    return {ok: Boolean(resultItem), item: resultItem};
+  }, [saveRef, updateSave]);
 
   const sellItem = useCallback((itemId: string) => {
     updateSave((prev) => {

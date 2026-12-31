@@ -3,6 +3,7 @@ import type {AdState} from '../core/types';
 import {loadAdMobConfig, type AdMobConfig} from './adConfig';
 import {
   createAdMobController,
+  type AdMobDiagnostics,
   type NativeAdMobBridge,
   type RewardedShowResult,
 } from './admobProvider';
@@ -19,6 +20,7 @@ export type RewardedPlacement =
 export interface AdProvider {
   readonly isMock: boolean;
   readonly isLiveNative: boolean;
+  readonly isTesting: boolean;
   readonly name: string;
   readonly configured: {
     readonly appId: boolean;
@@ -27,9 +29,10 @@ export interface AdProvider {
     readonly appOpen: boolean;
     readonly banner: boolean;
   };
+  getDiagnostics(): AdMobDiagnostics;
   initialize(): Promise<boolean>;
   showPrivacyOptionsForm(): Promise<boolean>;
-  showAppOpen(now?: number): Promise<boolean>;
+  showAppOpen(now?: number, force?: boolean): Promise<boolean>;
   showBanner(placement: BannerPlacement): Promise<boolean>;
   hideBanner(): Promise<void>;
   showInterstitial(reason: string): Promise<boolean>;
@@ -43,6 +46,7 @@ export interface AdProvider {
 export const UnavailableAdProvider: AdProvider = {
   isMock: false,
   isLiveNative: false,
+  isTesting: false,
   name: 'none',
   configured: {
     appId: false,
@@ -51,6 +55,19 @@ export const UnavailableAdProvider: AdProvider = {
     appOpen: false,
     banner: false,
   },
+  getDiagnostics: () => ({
+    initialized: false,
+    isTesting: false,
+    bannerVisible: false,
+    lastEvent: 'no_provider',
+    lastError: null,
+    unitIds: {
+      appOpen: '',
+      banner: '',
+      rewarded: '',
+      pvpCooldownReducer: '',
+    },
+  }),
   async initialize() {
     return false;
   },
@@ -85,13 +102,15 @@ export function createAdServiceProvider(
     get isLiveNative() {
       return admob.isLiveNative;
     },
+    isTesting: admob.isTesting,
     get name() {
       return admob.name;
     },
     configured: admob.configured,
+    getDiagnostics: () => admob.getDiagnostics(),
     initialize: () => admob.initialize(),
     showPrivacyOptionsForm: () => admob.showPrivacyOptionsForm(),
-    showAppOpen: (now?: number) => admob.showAppOpen(now),
+    showAppOpen: (now?: number, force?: boolean) => admob.showAppOpen(now, force),
     showBanner: async (placement: BannerPlacement) => {
       if (!canShowBanner(placement)) return false;
       return admob.showBanner();

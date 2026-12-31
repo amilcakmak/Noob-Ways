@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Flame, Gem, Lock, Shield, Sparkles, Unlock, Wand2} from 'lucide-react';
+import {Flame, Gem, Hammer, Lock, Shield, Sparkles, Unlock, Wand2} from 'lucide-react';
 import {RARITY_ORDER} from '../../config/balance';
 import {EQUIP_SLOTS} from '../../config/equipment';
 import {HERO_DEFINITIONS} from '../../config/heroes';
@@ -35,6 +35,7 @@ import {t} from '../../localization';
 import {RARITY_COLORS} from '../../themes';
 import {BannerAdSlot} from '../components/BannerAdSlot';
 import {AccountRuneTreePanel} from '../components/AccountRuneTreePanel';
+import {CaveForgeModal} from '../components/CaveForgeModal';
 import {HeroPortrait} from '../components/HeroPortrait';
 import {EquipmentSlotSvg} from '../components/LootCardDeckOverlay';
 import {Modal} from '../components/Modal';
@@ -53,6 +54,10 @@ export const EquipmentScreen: React.FC<{engine: ReturnType<typeof useGameEngine>
   const [rarityFilter, setRarityFilter] = useState<Rarity | 'all'>('all');
   const [sortBy, setSortBy] = useState<'score' | 'rarity' | 'level'>('score');
   const [inspectItem, setInspectItem] = useState<EquipmentItem | null>(null);
+  const [forgeOpen, setForgeOpen] = useState(false);
+  const [forgeInitialMode, setForgeInitialMode] = useState<'synthesis' | 'upgrade'>('synthesis');
+  const [forgeInitialRarity, setForgeInitialRarity] = useState<Rarity>('common');
+  const [forgeInitialItemId, setForgeInitialItemId] = useState<string | null>(null);
 
   const unlockedHeroes = Object.values(save.heroes).filter((h) => h.unlocked);
   const currentHero = save.heroes[heroId]?.unlocked ? save.heroes[heroId] : save.heroes[save.party[0] ?? 'demirkan'];
@@ -280,19 +285,32 @@ export const EquipmentScreen: React.FC<{engine: ReturnType<typeof useGameEngine>
                 </select>
               </div>
 
-              {/* Bulk Sell + Furnace toggle */}
+              {/* Bulk Sell + 3D Cave Forge + Furnace toggle */}
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => engine.bulkSellByMaxRarity('common')}
-                  className="nw-btn-secondary flex-1 py-2 rounded-lg text-[10px]"
+                  className="nw-btn-secondary flex-1 py-2 rounded-lg text-[10px] truncate"
                 >
                   {t(lang, 'eq_bulk_sell')} ≤ {t(lang, 'rar_common')}
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    setForgeInitialMode('synthesis');
+                    setForgeInitialRarity('common');
+                    setForgeInitialItemId(null);
+                    setForgeOpen(true);
+                  }}
+                  className="nw-btn-primary px-2.5 py-2 rounded-lg text-[10px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap"
+                >
+                  <Hammer className="w-3 h-3" />
+                  <span>{t(lang, 'forge_open_btn')}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setFurnaceOpen((prev) => !prev)}
-                  className="px-3 py-2 rounded-lg text-[10px] font-semibold border flex items-center gap-1 shrink-0"
+                  className="px-2.5 py-2 rounded-lg text-[10px] font-semibold border flex items-center gap-1 shrink-0 whitespace-nowrap"
                   style={{
                     backgroundColor: furnaceOpen ? 'var(--nw-accent)' : 'var(--nw-bg-elevated)',
                     color: furnaceOpen ? 'var(--nw-accent-text)' : 'var(--nw-text)',
@@ -827,11 +845,16 @@ export const EquipmentScreen: React.FC<{engine: ReturnType<typeof useGameEngine>
 
                   <button
                     type="button"
-                    onClick={() => engine.upgradeGearItem(live.id)}
-                    disabled={save.economy.currencies.gold < upCost}
-                    className="nw-btn-secondary py-2 rounded-lg font-mono-num"
+                    onClick={() => {
+                      setInspectItem(null);
+                      setForgeInitialMode('upgrade');
+                      setForgeInitialItemId(live.id);
+                      setForgeOpen(true);
+                    }}
+                    className="nw-btn-secondary py-2 rounded-lg font-mono-num flex items-center justify-center gap-1"
                   >
-                    {t(lang, 'upgrade')} · {formatCompact(upCost)}g
+                    <Hammer className="w-3 h-3" style={{color: 'var(--nw-accent)'}} />
+                    <span>{t(lang, 'upgrade')} · {formatCompact(upCost)}g</span>
                   </button>
                 </div>
 
@@ -975,12 +998,17 @@ export const EquipmentScreen: React.FC<{engine: ReturnType<typeof useGameEngine>
                   type="button"
                   disabled={!preview.ok}
                   onClick={() => {
-                    engine.combineItems(synthPreviewRarity, synthMode);
+                    const targetRar = synthPreviewRarity;
                     setSynthPreviewRarity(null);
+                    setForgeInitialMode('synthesis');
+                    setForgeInitialRarity(targetRar);
+                    setForgeInitialItemId(null);
+                    setForgeOpen(true);
                   }}
-                  className="nw-btn-primary py-2 rounded-lg"
+                  className="nw-btn-primary py-2 rounded-lg flex items-center justify-center gap-1.5"
                 >
-                  {t(lang, 'cube_confirm_synth')} ({synthMode}→1)
+                  <Hammer className="w-3.5 h-3.5" />
+                  <span>{t(lang, 'cube_confirm_synth')} ({synthMode}→1)</span>
                 </button>
               </div>
             </div>
@@ -1036,6 +1064,16 @@ export const EquipmentScreen: React.FC<{engine: ReturnType<typeof useGameEngine>
           );
         })()}
       </Modal>
+
+      {/* 3D Cave Forge Scene (Synthesis & Upgrade) */}
+      <CaveForgeModal
+        open={forgeOpen}
+        engine={engine}
+        initialMode={forgeInitialMode}
+        initialRarity={forgeInitialRarity}
+        initialItemId={forgeInitialItemId}
+        onClose={() => setForgeOpen(false)}
+      />
     </div>
   );
 };

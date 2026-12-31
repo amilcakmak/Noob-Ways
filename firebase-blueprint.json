@@ -146,6 +146,87 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Public non-PII player or seeded bot snapshot for global rankings by floor, level, and power.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID for players or 'system_bot' for seeded bots.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["player", "bot"],
+          "description": "Distinguishes player-owned docs from immutable seeded bot records."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public in-game username.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "highestFloor": {
+          "type": "integer",
+          "description": "Highest dungeon floor reached."
+        },
+        "profileLevel": {
+          "type": "integer",
+          "description": "Player account level."
+        },
+        "totalPower": {
+          "type": "integer",
+          "description": "Total power across unlocked/party heroes."
+        },
+        "prestigeLevel": {
+          "type": "integer",
+          "description": "Current prestige tier."
+        },
+        "heroCount": {
+          "type": "integer",
+          "description": "Number of unlocked heroes."
+        },
+        "partyPreview": {
+          "type": "array",
+          "description": "Bounded summary list (max 8) of heroes with id, level, stars, power, and inParty flag."
+        },
+        "inventorySummary": {
+          "type": "object",
+          "description": "Non-PII gear counts and equipped slot summary for single-card inspection."
+        },
+        "botSchedule": {
+          "type": "object",
+          "description": "Optional deterministic growth schedule for bot entries (seedAnchorMs, cadenceDays, levelStep, floorStep, powerStepPct)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leaderboard document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leaderboard document was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "entryType",
+        "displayName",
+        "highestFloor",
+        "profileLevel",
+        "totalPower",
+        "prestigeLevel",
+        "heroCount",
+        "partyPreview",
+        "inventorySummary",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -166,6 +247,12 @@
         "$ref": "#/entities/CloudGameSave"
       },
       "description": "Owner-only cloud save snapshot stored as a native map at saveId 'main'."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII leaderboard entries for real players and deterministically progressing bots."
     }
   }
 }

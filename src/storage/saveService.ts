@@ -48,6 +48,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
       createdAt: now,
       tutorialCompleted: false,
       tutorialStep: 0,
+      onboardingCompleted: false,
     },
     settings: {
       language: 'en',

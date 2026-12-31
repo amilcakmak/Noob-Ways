@@ -224,5 +224,90 @@ service cloud.firestore {
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(saveId) && saveId == 'main';
       }
     }
+
+    // ---- Validation Blueprint: Leaderboard (Public Non-PII) ----
+    function isValidBotSchedule(s) {
+      return s is map
+        && s.keys().hasAll(['seedAnchorMs', 'cadenceDays', 'levelStep', 'floorStep', 'powerStepPct'])
+        && s.keys().hasOnly(['seedAnchorMs', 'cadenceDays', 'levelStep', 'floorStep', 'powerStepPct'])
+        && (s.seedAnchorMs is int || s.seedAnchorMs is float) && s.seedAnchorMs >= 0
+        && s.cadenceDays in [3, 7, 14]
+        && s.levelStep is int && s.levelStep >= 1 && s.levelStep <= 5
+        && s.floorStep is int && s.floorStep >= 1 && s.floorStep <= 15
+        && (s.powerStepPct is int || s.powerStepPct is float) && s.powerStepPct >= 0.01 && s.powerStepPct <= 0.5;
+    }
+
+    function isValidLeaderboardEntry(data, entryId) {
+      return data.keys().hasAll([
+          'ownerId', 'entryType', 'displayName', 'highestFloor',
+          'profileLevel', 'totalPower', 'prestigeLevel', 'heroCount',
+          'partyPreview', 'inventorySummary', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'entryType', 'displayName', 'highestFloor',
+          'profileLevel', 'totalPower', 'prestigeLevel', 'heroCount',
+          'partyPreview', 'inventorySummary', 'botSchedule',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.entryType in ['player', 'bot']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32
+        && data.highestFloor is int && data.highestFloor >= 1 && data.highestFloor <= 1000000
+        && data.profileLevel is int && data.profileLevel >= 1 && data.profileLevel <= 10000
+        && data.totalPower is int && data.totalPower >= 0 && data.totalPower <= 2000000000
+        && data.prestigeLevel is int && data.prestigeLevel >= 0 && data.prestigeLevel <= 10000
+        && data.heroCount is int && data.heroCount >= 1 && data.heroCount <= 16
+        && data.partyPreview is list && data.partyPreview.size() >= 1 && data.partyPreview.size() <= 8
+        && data.partyPreview[0] is map
+        && data.inventorySummary is map
+        && data.inventorySummary.keys().hasAll(['bagCount', 'equippedCount', 'rarityCounts', 'equippedSlots'])
+        && data.inventorySummary.keys().hasOnly(['bagCount', 'equippedCount', 'rarityCounts', 'equippedSlots'])
+        && data.inventorySummary.bagCount is int && data.inventorySummary.bagCount >= 0 && data.inventorySummary.bagCount <= 500
+        && data.inventorySummary.equippedCount is int && data.inventorySummary.equippedCount >= 0 && data.inventorySummary.equippedCount <= 100
+        && data.inventorySummary.rarityCounts is map && data.inventorySummary.rarityCounts.keys().size() <= 16
+        && data.inventorySummary.equippedSlots is list && data.inventorySummary.equippedSlots.size() <= 14
+        && (
+          (data.entryType == 'player' && !('botSchedule' in data.keys()) && data.ownerId == entryId && data.ownerId == request.auth.uid)
+          || (data.entryType == 'bot' && 'botSchedule' in data.keys() && isValidBotSchedule(data.botSchedule) && data.ownerId == 'system_bot' && entryId.matches('^bot_[a-zA-Z0-9_]+$'))
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /leaderboard/{entryId} (Public Non-PII Rankings + Immutable Seeded Bots) ----
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.entryType in ['player', 'bot'];
+
+      allow create: if isSignedIn()
+        && isValidId(entryId)
+        && isValidLeaderboardEntry(incoming(), entryId)
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          (incoming().entryType == 'player' && isOwner(entryId))
+          || (incoming().entryType == 'bot' && entryId.matches('^bot_[a-zA-Z0-9_]+$') && incoming().ownerId == 'system_bot')
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(entryId)
+        && isValidLeaderboardEntry(incoming(), entryId)
+        && existing().entryType == 'player'
+        && incoming().entryType == 'player'
+        && isOwner(entryId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'highestFloor', 'profileLevel', 'totalPower',
+          'prestigeLevel', 'heroCount', 'partyPreview', 'inventorySummary',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(entryId)
+        && existing().entryType == 'player'
+        && isOwner(entryId);
+    }
   }
 }

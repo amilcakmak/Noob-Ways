@@ -18,7 +18,7 @@ export interface AdMobConfig {
 
 const ADMOB_APP_ID_RE = /^ca-app-pub-\d{16}~\d{10}$/;
 const ADMOB_UNIT_ID_RE = /^ca-app-pub-\d{16}\/\d{10}$/;
-const TEST_AD_UNITS = {
+export const TEST_AD_UNITS = {
   pvpCooldownReducer: 'ca-app-pub-3940256099942544/5354046379',
   rewarded: 'ca-app-pub-3940256099942544/5224354917',
   appOpen: 'ca-app-pub-3940256099942544/9257395921',
@@ -45,29 +45,34 @@ export function parseAdMobConfig(env: Record<string, string | boolean | undefine
     ? env.DEV === true
     : rawTesting === true || String(rawTesting).toLowerCase() === 'true';
 
+  // Always force Google's official demo test unit IDs when test mode is enabled
+  // so test APKs can never accidentally serve or click live publisher ads.
+  const pickUnitId = (envKey: string, testUnitId: string): string =>
+    isTesting ? testUnitId : str(envKey);
+
   return {
     appId,
     isTesting,
     isAppIdValid: isValidAdMobAppId(appId),
     pvpCooldownReducer: {
-      id: str('VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN') || (isTesting ? TEST_AD_UNITS.pvpCooldownReducer : ''),
+      id: pickUnitId('VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN', TEST_AD_UNITS.pvpCooldownReducer),
       name: 'Noob Ways PVP Süre Azaltıcı',
       format: 'rewarded_interstitial',
       rewardAmount: 1,
       rewardType: 'azaltici',
     },
     rewarded: {
-      id: str('VITE_ADMOB_REWARDED_ID') || (isTesting ? TEST_AD_UNITS.rewarded : ''),
+      id: pickUnitId('VITE_ADMOB_REWARDED_ID', TEST_AD_UNITS.rewarded),
       name: 'Noob Ways Ödüllü Video',
       format: 'rewarded',
     },
     appOpen: {
-      id: str('VITE_ADMOB_APP_OPEN_ID') || (isTesting ? TEST_AD_UNITS.appOpen : ''),
+      id: pickUnitId('VITE_ADMOB_APP_OPEN_ID', TEST_AD_UNITS.appOpen),
       name: 'Noob Ways Uygulama Açıldı',
       format: 'app_open',
     },
     banner: {
-      id: str('VITE_ADMOB_BANNER_ID') || (isTesting ? TEST_AD_UNITS.banner : ''),
+      id: pickUnitId('VITE_ADMOB_BANNER_ID', TEST_AD_UNITS.banner),
       name: 'Noob Ways Banner',
       format: 'banner',
     },

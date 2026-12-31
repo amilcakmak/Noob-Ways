@@ -67,12 +67,18 @@ export function detectNativeAdMobBridge(): NativeAdMobBridge | null {
   return null;
 }
 
-export function isValidPvPCooldownReward(reward: AdMobRewardItem | null | undefined): boolean {
+export function isValidPvPCooldownReward(
+  reward: AdMobRewardItem | null | undefined,
+  isTesting = false,
+): boolean {
   if (!reward) return false;
   const amount = typeof reward.amount === 'number' ? reward.amount : 0;
+  if (!Number.isFinite(amount) || amount < 1) return false;
+  // Google's official Rewarded Interstitial demo unit returns a generic reward type
+  // (e.g. 'Reward' or 'coins') instead of the publisher-configured 'azaltici'.
+  if (isTesting) return true;
   const type = typeof reward.type === 'string' ? reward.type.trim().toLowerCase() : '';
-  // Accept configured reward item (`azaltici` >= 1) strictly from the SDK callback.
-  return amount >= 1 && (type === 'azaltici' || type === 'reward');
+  return type === 'azaltici' || type === 'reward';
 }
 
 export function isValidRewardedVideoReward(reward: AdMobRewardItem | null | undefined): boolean {
@@ -83,8 +89,23 @@ export function isValidRewardedVideoReward(reward: AdMobRewardItem | null | unde
 
 export type RewardedShowResult = 'completed' | 'cancelled' | 'unavailable';
 
+export interface AdMobDiagnostics {
+  readonly initialized: boolean;
+  readonly isTesting: boolean;
+  readonly bannerVisible: boolean;
+  readonly lastEvent: string;
+  readonly lastError: string | null;
+  readonly unitIds: {
+    readonly appOpen: string;
+    readonly banner: string;
+    readonly rewarded: string;
+    readonly pvpCooldownReducer: string;
+  };
+}
+
 export interface AdMobRuntimeController {
   readonly isLiveNative: boolean;
+  readonly isTesting: boolean;
   readonly name: string;
   readonly configured: {
     readonly appId: boolean;
@@ -93,13 +114,20 @@ export interface AdMobRuntimeController {
     readonly appOpen: boolean;
     readonly banner: boolean;
   };
+  getDiagnostics(): AdMobDiagnostics;
   initialize(): Promise<boolean>;
   showPrivacyOptionsForm(): Promise<boolean>;
-  showAppOpen(now?: number): Promise<boolean>;
+  showAppOpen(now?: number, force?: boolean): Promise<boolean>;
   showBanner(): Promise<boolean>;
   hideBanner(): Promise<void>;
   showPvPCooldownRewardedInterstitial(): Promise<RewardedShowResult>;
   showRewardedVideo(): Promise<RewardedShowResult>;
+}
+
+function formatError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  return 'unknown_error';
 }
 
 export function createAdMobController(
@@ -117,52 +145,87 @@ export function createAdMobController(
   let initialized = false;
   let lastAppOpenAt = 0;
   let bannerVisible = false;
+  let lastEvent = 'idle';
+  let lastError: string | null = null;
 
   const getBridge = (): NativeAdMobBridge | null =>
     bridgeOverride !== undefined ? bridgeOverride : detectNativeAdMobBridge();
 
   const canUseLiveSdk = (): boolean => Boolean(getBridge());
 
+  const record = (event: string, err?: unknown) => {
+    lastEvent = event;
+    lastError = err === undefined ? null : formatError(err);
+  };
+
   const initialize = async (): Promise<boolean> => {
     const bridge = getBridge();
-    if (!bridge) return false;
+    if (!bridge) {
+      record('init_no_bridge');
+      return false;
+    }
     if (initialized) return true;
     try {
       if (bridge.requestConsentInfo) {
         let consent = await bridge.requestConsentInfo();
         if (consent.isConsentFormAvailable && consent.status === 'REQUIRED') {
-          if (!bridge.showConsentForm) return false;
+          if (!bridge.showConsentForm) {
+            record('consent_form_missing');
+            return false;
+          }
           consent = await bridge.showConsentForm();
         }
-        if (consent.canRequestAds !== true) return false;
+        const canRequest =
+          consent.canRequestAds === true ||
+          (consent.canRequestAds === undefined && consent.status === 'NOT_REQUIRED');
+        if (!canRequest) {
+          record(`consent_blocked:${consent.status ?? 'unknown'}`);
+          return false;
+        }
       }
       if (typeof bridge.initialize === 'function') {
         await bridge.initialize({initializeForTesting: config.isTesting});
       }
       initialized = true;
+      record('initialized');
       return true;
-    } catch {
+    } catch (err) {
+      record('init_error', err);
       return false;
     }
   };
 
   const showPrivacyOptionsForm = async (): Promise<boolean> => {
     const bridge = getBridge();
-    if (!bridge?.showPrivacyOptionsForm) return false;
+    if (!bridge?.showPrivacyOptionsForm) {
+      record('privacy_unavailable');
+      return false;
+    }
     try {
       if (bridge.requestConsentInfo) await bridge.requestConsentInfo();
       await bridge.showPrivacyOptionsForm();
+      record('privacy_opened');
       return true;
-    } catch {
+    } catch (err) {
+      record('privacy_error', err);
       return false;
     }
   };
 
-  const showAppOpen = async (now = Date.now()): Promise<boolean> => {
-    if (!configured.appOpen) return false;
-    if (now - lastAppOpenAt < APP_OPEN_MIN_INTERVAL_MS) return false;
+  const showAppOpen = async (now = Date.now(), force = false): Promise<boolean> => {
+    if (!configured.appOpen) {
+      record('app_open_unconfigured');
+      return false;
+    }
+    if (!force && now - lastAppOpenAt < APP_OPEN_MIN_INTERVAL_MS) {
+      record('app_open_cooldown');
+      return false;
+    }
     const bridge = getBridge();
-    if (!bridge || typeof bridge.showAppOpen !== 'function') return false;
+    if (!bridge || typeof bridge.showAppOpen !== 'function') {
+      record('app_open_no_bridge');
+      return false;
+    }
     const ready = await initialize();
     if (!ready) return false;
     try {
@@ -174,16 +237,24 @@ export function createAdMobController(
       }
       await bridge.showAppOpen({adId: config.appOpen.id});
       lastAppOpenAt = now;
+      record('app_open_shown');
       return true;
-    } catch {
+    } catch (err) {
+      record('app_open_error', err);
       return false;
     }
   };
 
   const showBanner = async (): Promise<boolean> => {
-    if (!configured.banner) return false;
+    if (!configured.banner) {
+      record('banner_unconfigured');
+      return false;
+    }
     const bridge = getBridge();
-    if (!bridge || typeof bridge.showBanner !== 'function') return false;
+    if (!bridge || typeof bridge.showBanner !== 'function') {
+      record('banner_no_bridge');
+      return false;
+    }
     const ready = await initialize();
     if (!ready) return false;
     try {
@@ -195,8 +266,10 @@ export function createAdMobController(
         isTesting: config.isTesting,
       });
       bannerVisible = true;
+      record('banner_shown');
       return true;
-    } catch {
+    } catch (err) {
+      record('banner_error', err);
       return false;
     }
   };
@@ -211,15 +284,22 @@ export function createAdMobController(
       } else if (typeof bridge.hideBanner === 'function') {
         await bridge.hideBanner();
       }
-    } catch {
-      // Never crash gameplay when cleaning up a native banner.
+      record('banner_hidden');
+    } catch (err) {
+      record('banner_hide_error', err);
     }
   };
 
   const showPvPCooldownRewardedInterstitial = async (): Promise<RewardedShowResult> => {
-    if (!configured.pvpCooldownReducer) return 'unavailable';
+    if (!configured.pvpCooldownReducer) {
+      record('pvp_ri_unconfigured');
+      return 'unavailable';
+    }
     const bridge = getBridge();
-    if (!bridge || typeof bridge.showRewardInterstitialAd !== 'function') return 'unavailable';
+    if (!bridge || typeof bridge.showRewardInterstitialAd !== 'function') {
+      record('pvp_ri_no_bridge');
+      return 'unavailable';
+    }
     const ready = await initialize();
     if (!ready) return 'unavailable';
     try {
@@ -233,16 +313,25 @@ export function createAdMobController(
       const reward = await bridge.showRewardInterstitialAd({
         adId: config.pvpCooldownReducer.id,
       });
-      return isValidPvPCooldownReward(reward) ? 'completed' : 'cancelled';
-    } catch {
+      const valid = isValidPvPCooldownReward(reward, config.isTesting);
+      record(valid ? 'pvp_ri_completed' : 'pvp_ri_cancelled');
+      return valid ? 'completed' : 'cancelled';
+    } catch (err) {
+      record('pvp_ri_error', err);
       return 'unavailable';
     }
   };
 
   const showRewardedVideo = async (): Promise<RewardedShowResult> => {
-    if (!configured.rewarded) return 'unavailable';
+    if (!configured.rewarded) {
+      record('rewarded_unconfigured');
+      return 'unavailable';
+    }
     const bridge = getBridge();
-    if (!bridge || typeof bridge.showRewardVideoAd !== 'function') return 'unavailable';
+    if (!bridge || typeof bridge.showRewardVideoAd !== 'function') {
+      record('rewarded_no_bridge');
+      return 'unavailable';
+    }
     const ready = await initialize();
     if (!ready) return 'unavailable';
     try {
@@ -256,8 +345,11 @@ export function createAdMobController(
       const reward = await bridge.showRewardVideoAd({
         adId: config.rewarded.id,
       });
-      return isValidRewardedVideoReward(reward) ? 'completed' : 'cancelled';
-    } catch {
+      const valid = isValidRewardedVideoReward(reward);
+      record(valid ? 'rewarded_completed' : 'rewarded_cancelled');
+      return valid ? 'completed' : 'cancelled';
+    } catch (err) {
+      record('rewarded_error', err);
       return 'unavailable';
     }
   };
@@ -266,10 +358,24 @@ export function createAdMobController(
     get isLiveNative() {
       return canUseLiveSdk();
     },
+    isTesting: config.isTesting,
     get name() {
       return canUseLiveSdk() ? 'admob-native' : 'admob-web-unavailable';
     },
     configured,
+    getDiagnostics: () => ({
+      initialized,
+      isTesting: config.isTesting,
+      bannerVisible,
+      lastEvent,
+      lastError,
+      unitIds: {
+        appOpen: config.appOpen.id,
+        banner: config.banner.id,
+        rewarded: config.rewarded.id,
+        pvpCooldownReducer: config.pvpCooldownReducer.id,
+      },
+    }),
     initialize,
     showPrivacyOptionsForm,
     showAppOpen,

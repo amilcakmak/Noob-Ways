@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#241242"/>
+      <stop offset="100%" stop-color="#0f071c"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7df85"/>
+      <stop offset="100%" stop-color="#b5831b"/>
+    </linearGradient>
+    <linearGradient id="crystal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d5a6ff"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="url(#gold)" stroke-width="10" opacity="0.65"/>
+  <!-- Shield silhouette -->
+  <path d="M256 76 L396 132 L378 292 C368 358 318 408 256 436 C194 408 144 358 134 292 L116 132 Z" fill="#1b0f30" stroke="url(#gold)" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Central crystal -->
+  <polygon points="256,128 316,232 256,374 196,232" fill="url(#crystal)"/>
+  <polygon points="256,128 286,232 256,374" fill="#9d5cff" opacity="0.45"/>
+  <!-- Crossed crown accents -->
+  <path d="M180 184 L256 154 L332 184" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="256" cy="232" r="22" fill="#f7df85"/>
+</svg>

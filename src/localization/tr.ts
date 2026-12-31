@@ -695,4 +695,26 @@ export const TR: Record<string, string> = {
   hub_overview_detail: 'Sistem Özeti',
   hub_vault_items: 'Kasa Eşyası',
   hub_open_tab_hint: 'İncelemek için kartlara dokunun',
+  // 3D Cave Forge
+  forge_title: 'Mağara Örsü',
+  forge_open_btn: '3D Örs',
+  forge_mode_synth: 'Sentez',
+  forge_mode_upgrade: 'Yükseltme',
+  forge_strike_synth: 'Örste Döv ve Sentezle',
+  forge_strike_upgrade: 'Örste Yükselt',
+  // Leaderboard
+  lb_title: 'Sıralama Tablosu',
+  lb_tab_floor: 'En Yüksek Kat',
+  lb_tab_level: 'Seviye',
+  lb_tab_power: 'Toplam Güç',
+  lb_floor_short: 'Kat',
+  lb_power: 'Güç',
+  // Launch Username & Auth
+  auth_launch_title: 'Maceraya Katıl',
+  auth_launch_sub: 'Başlamadan önce kullanıcı adını belirle ve istersen hesabını bağla.',
+  auth_username_label: 'Kullanıcı Adı (zorunlu)',
+  auth_random_btn: 'Rastgele',
+  auth_google_btn: 'Google ile Devam Et',
+  auth_guest_btn: 'Misafir Girişi ile Başla',
+  auth_email_toggle: 'E-posta ile Giriş / Kayıt Ol',
 };

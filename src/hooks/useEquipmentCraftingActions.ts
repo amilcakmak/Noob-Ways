@@ -1,4 +1,4 @@
-import {useCallback} from 'react';
+import {useCallback, type MutableRefObject} from 'react';
 import {
   SYNTHESIS_CUBE_CRAFT_LEVEL,
   addCubeXp,
@@ -11,7 +11,7 @@ import {
   getNextRarity,
   type SynthesisMode,
 } from '../equipment/equipmentSystem';
-import type {EquipSlot, GameSaveData, Rarity} from '../core/types';
+import type {EquipSlot, EquipmentItem, GameSaveData, Rarity} from '../core/types';
 import {SeededRng} from '../core/rng';
 import {addCurrency, spendCurrency} from '../economy/economy';
 import {enqueuePendingLoot, getEquippedItemIds, isItemProtected} from '../inventory/inventorySystem';
@@ -23,9 +23,11 @@ type ToastTone = 'info' | 'gold' | 'danger' | 'heal';
 export function useEquipmentCraftingActions({
   updateSave,
   pushToast,
+  saveRef,
 }: {
   updateSave: SaveUpdater;
   pushToast: (text: string, tone?: ToastTone) => void;
+  saveRef?: MutableRefObject<GameSaveData>;
 }) {
   const furnaceItem = useCallback((itemId: string) => {
     updateSave((prev) => {
@@ -72,21 +74,45 @@ export function useEquipmentCraftingActions({
     });
   }, [pushToast, updateSave]);
 
-  const combineItems = useCallback((rarity: Rarity, mode: SynthesisMode = 3) => {
+  const combineItems = useCallback((
+    rarity: Rarity,
+    mode: SynthesisMode = 3,
+  ): {ok: boolean; crafted?: EquipmentItem; jumpedTwoTiers?: boolean; cubeXpGain?: number} => {
     const nextRar = getNextRarity(rarity);
-    if (!nextRar) return;
-    updateSave((prev) => {
-      const eq = getEquippedItemIds(prev.heroes);
+    if (!nextRar) return {ok: false};
+    const seed = Date.now() ^ (saveRef?.current.inventory.items.length ?? 0) ^ mode;
+    let precomputed: ReturnType<typeof executeSynthesisFromPreview> | null = null;
+    let preBoostedXp = 0;
+
+    if (saveRef) {
+      const current = saveRef.current;
+      const eq = getEquippedItemIds(current.heroes);
       const syn = executeSynthesisFromPreview(
-        prev.inventory.items,
+        current.inventory.items,
         eq,
         rarity,
         mode,
-        new SeededRng(Date.now() ^ prev.inventory.items.length ^ mode),
+        new SeededRng(seed),
       );
+      if (!syn.ok || !syn.crafted) return {ok: false};
+      precomputed = syn;
+      const cubeXpMult = 1 + getAccountRuneTreeBonuses(current).cubeXpPct;
+      preBoostedXp = Math.max(1, Math.round(syn.cubeXpGain * cubeXpMult));
+    }
+
+    updateSave((prev) => {
+      const syn =
+        precomputed ??
+        executeSynthesisFromPreview(
+          prev.inventory.items,
+          getEquippedItemIds(prev.heroes),
+          rarity,
+          mode,
+          new SeededRng(seed),
+        );
       if (!syn.ok || !syn.crafted) return prev;
       const cubeXpMult = 1 + getAccountRuneTreeBonuses(prev).cubeXpPct;
-      const boostedCubeXp = Math.max(1, Math.round(syn.cubeXpGain * cubeXpMult));
+      const boostedCubeXp = preBoostedXp || Math.max(1, Math.round(syn.cubeXpGain * cubeXpMult));
       const cubeRes = addCubeXp(prev.inventory.cube, boostedCubeXp, {synthesized: 1});
       const isTr = prev.settings.language === 'tr';
       const jumpTag = syn.jumpedTwoTiers
@@ -108,7 +134,17 @@ export function useEquipmentCraftingActions({
         quests: {...prev.quests, stats: {...prev.quests.stats, itemsCombined: prev.quests.stats.itemsCombined + 1}},
       };
     });
-  }, [pushToast, updateSave]);
+
+    if (precomputed?.ok && precomputed.crafted) {
+      return {
+        ok: true,
+        crafted: precomputed.crafted,
+        jumpedTwoTiers: precomputed.jumpedTwoTiers,
+        cubeXpGain: preBoostedXp,
+      };
+    }
+    return {ok: false};
+  }, [pushToast, saveRef, updateSave]);
 
   const combineThreeItems = useCallback((rarity: Rarity) => {
     combineItems(rarity, 3);

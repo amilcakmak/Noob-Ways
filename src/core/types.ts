@@ -645,6 +645,7 @@ export interface ProfileState {
   createdAt: number;
   tutorialCompleted: boolean;
   tutorialStep: number;
+  onboardingCompleted?: boolean;
 }
 
 export interface SettingsState {

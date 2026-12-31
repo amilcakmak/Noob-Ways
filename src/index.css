@@ -458,3 +458,128 @@
     transition: none;
   }
 }
+
+.nw-trophy-btn {
+  background: linear-gradient(145deg, #ffe588 0%, #eab308 55%, #b97d0e 100%);
+  border-color: rgba(255, 240, 168, 0.85);
+  box-shadow: 0 0 14px rgba(245, 200, 76, 0.65), 0 0 28px rgba(234, 179, 8, 0.28);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nw-trophy-btn:active {
+  transform: scale(0.93);
+}
+
+.nw-trophy-halo {
+  position: absolute;
+  inset: -4px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 224, 114, 0.78);
+  pointer-events: none;
+  animation: nw-trophy-halo-pulse 2s ease-in-out infinite;
+}
+
+.nw-trophy-sheen-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.nw-trophy-sheen {
+  position: absolute;
+  top: -40%;
+  left: -70%;
+  width: 60%;
+  height: 180%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 252, 230, 0.78) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: rotate(24deg) translateX(0);
+  animation: nw-trophy-sheen-sweep 2.6s ease-in-out infinite;
+}
+
+.nw-trophy-spark {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #fff7c2;
+  box-shadow: 0 0 8px #ffe26a;
+  pointer-events: none;
+  animation: nw-trophy-twinkle 1.8s ease-in-out infinite;
+}
+
+.nw-trophy-spark-1 {
+  top: -3px;
+  right: -3px;
+  animation-delay: 0s;
+}
+
+.nw-trophy-spark-2 {
+  bottom: -2px;
+  left: -3px;
+  width: 5px;
+  height: 5px;
+  animation-delay: 0.6s;
+}
+
+.nw-trophy-spark-3 {
+  top: 2px;
+  left: -4px;
+  width: 4px;
+  height: 4px;
+  animation-delay: 1.2s;
+}
+
+@keyframes nw-trophy-halo-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes nw-trophy-sheen-sweep {
+  0% {
+    transform: rotate(24deg) translateX(0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  55% {
+    transform: rotate(24deg) translateX(310%);
+    opacity: 0;
+  }
+  100% {
+    transform: rotate(24deg) translateX(310%);
+    opacity: 0;
+  }
+}
+
+@keyframes nw-trophy-twinkle {
+  0%, 100% {
+    opacity: 0.15;
+    transform: scale(0.5);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nw-trophy-halo,
+  .nw-trophy-sheen,
+  .nw-trophy-spark {
+    animation: none;
+  }
+}

@@ -1,7 +1,11 @@
 import {
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  signInAnonymously,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -29,6 +33,8 @@ export interface CloudSyncResult {
   save?: GameSaveData;
   conflict?: boolean;
   user?: User | null;
+  code?: string;
+  providerDisabled?: boolean;
 }
 
 export interface CloudSaveSummary {
@@ -135,6 +141,58 @@ export function getCloudUser(): User | null {
   return auth.currentUser;
 }
 
+function extractAuthCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as {code?: unknown}).code === 'string') {
+    return (error as {code: string}).code;
+  }
+  return '';
+}
+
+function mapAuthError(error: unknown, fallback: string, lang: 'tr' | 'en' = 'tr'): {
+  message: string;
+  code: string;
+  providerDisabled: boolean;
+} {
+  const code = extractAuthCode(error);
+  const tr = lang === 'tr';
+  const providerDisabled =
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation';
+
+  if (providerDisabled) {
+    return {
+      code,
+      providerDisabled: true,
+      message: tr
+        ? 'Bu giriş yöntemi Firebase Console’da henüz etkin değil. Authentication → Sign-in method bölümünden açabilirsiniz.'
+        : 'This sign-in provider is not enabled yet in Firebase Console (Authentication → Sign-in method).',
+    };
+  }
+  if (code === 'auth/invalid-email') {
+    return {code, providerDisabled: false, message: tr ? 'Geçersiz e-posta adresi.' : 'Invalid email address.'};
+  }
+  if (code === 'auth/weak-password') {
+    return {code, providerDisabled: false, message: tr ? 'Şifre en az 6 karakter olmalıdır.' : 'Password must be at least 6 characters.'};
+  }
+  if (code === 'auth/email-already-in-use') {
+    return {code, providerDisabled: false, message: tr ? 'Bu e-posta zaten kayıtlı. Giriş sekmesini deneyin.' : 'Email is already registered. Try signing in.'};
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return {code, providerDisabled: false, message: tr ? 'E-posta veya şifre hatalı.' : 'Incorrect email or password.'};
+  }
+  if (code === 'auth/too-many-requests') {
+    return {code, providerDisabled: false, message: tr ? 'Çok fazla deneme yapıldı. Biraz bekleyin.' : 'Too many attempts. Please wait a moment.'};
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return {code, providerDisabled: false, message: tr ? 'Giriş penceresi kapatıldı.' : 'Sign-in popup was closed.'};
+  }
+  return {
+    code,
+    providerDisabled: false,
+    message: error instanceof Error ? error.message : fallback,
+  };
+}
+
 export async function signInWithGoogle(): Promise<CloudSyncResult> {
   if (!isFirebaseConfigured) {
     return {
@@ -150,8 +208,82 @@ export async function signInWithGoogle(): Promise<CloudSyncResult> {
       message: `Signed in as ${result.user.displayName || result.user.email || 'Google User'}.`,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Google sign-in failed.';
-    return {ok: false, message};
+    const mapped = mapAuthError(error, 'Google sign-in failed.');
+    return {ok: false, ...mapped};
+  }
+}
+
+export async function signInWithEmail(
+  email: string,
+  password: string,
+  lang: 'tr' | 'en' = 'tr',
+): Promise<CloudSyncResult> {
+  if (!isFirebaseConfigured) {
+    return {
+      ok: false,
+      message: lang === 'tr' ? 'Firebase yapılandırması bulunamadı.' : 'Firebase configuration is unavailable.',
+    };
+  }
+  try {
+    const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return {
+      ok: true,
+      user: result.user,
+      message: lang === 'tr' ? 'E-posta ile giriş yapıldı.' : 'Signed in with email.',
+    };
+  } catch (error) {
+    const mapped = mapAuthError(error, 'Email sign-in failed.', lang);
+    return {ok: false, ...mapped};
+  }
+}
+
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+  displayName: string,
+  lang: 'tr' | 'en' = 'tr',
+): Promise<CloudSyncResult> {
+  if (!isFirebaseConfigured) {
+    return {
+      ok: false,
+      message: lang === 'tr' ? 'Firebase yapılandırması bulunamadı.' : 'Firebase configuration is unavailable.',
+    };
+  }
+  try {
+    const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const safeName = displayName.trim().slice(0, 32);
+    if (safeName) {
+      await updateProfile(result.user, {displayName: safeName}).catch(() => {});
+    }
+    return {
+      ok: true,
+      user: result.user,
+      message: lang === 'tr' ? 'Hesap oluşturuldu ve giriş yapıldı.' : 'Account created and signed in.',
+    };
+  } catch (error) {
+    const mapped = mapAuthError(error, 'Account creation failed.', lang);
+    return {ok: false, ...mapped};
+  }
+}
+
+export async function signInAsGuestCloud(lang: 'tr' | 'en' = 'tr'): Promise<CloudSyncResult> {
+  if (!isFirebaseConfigured) {
+    return {
+      ok: false,
+      providerDisabled: true,
+      message: lang === 'tr' ? 'Yerel misafir modunda devam ediliyor.' : 'Continuing in local Guest mode.',
+    };
+  }
+  try {
+    const result = await signInAnonymously(auth);
+    return {
+      ok: true,
+      user: result.user,
+      message: lang === 'tr' ? 'Misafir oturumu başlatıldı.' : 'Guest session started.',
+    };
+  } catch (error) {
+    const mapped = mapAuthError(error, 'Guest sign-in failed.', lang);
+    return {ok: false, ...mapped};
   }
 }
 

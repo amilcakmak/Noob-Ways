@@ -201,6 +201,11 @@ export function useGameEngine() {
     if (!loaded || !adProvider.isLiveNative) return;
     let cancelled = false;
 
+    const warmUp = async () => {
+      if (cancelled) return;
+      await adProvider.initialize();
+    };
+
     const tryAppOpen = async () => {
       if (cancelled) return;
       const cur = saveRef.current;
@@ -210,7 +215,9 @@ export function useGameEngine() {
       await adProvider.showAppOpen();
     };
 
-    void tryAppOpen();
+    void warmUp().then(() => {
+      if (!cancelled) void tryAppOpen();
+    });
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -313,10 +320,10 @@ export function useGameEngine() {
     }, 30);
   }, [pushToast, updateSave]);
 
-  const gearActions = useGearActions({updateSave, pushToast});
+  const gearActions = useGearActions({updateSave, pushToast, saveRef});
   // Equipment & Inventory
   const inventoryActions = useInventoryActions({updateSave, pushToast});
-  const craftingActions = useEquipmentCraftingActions({updateSave, pushToast});
+  const craftingActions = useEquipmentCraftingActions({updateSave, pushToast, saveRef});
   const accountFarmActions = useAccountFarmActions({
     updateSave,
     pushToast,

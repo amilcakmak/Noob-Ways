@@ -15,11 +15,11 @@ on:
       VITE_ENABLE_DEBUG_PANEL:
         description: 'Include the debug panel in the APK'
         required: false
-        default: 'false'
+        default: 'true'
         type: choice
         options:
-          - 'false'
           - 'true'
+          - 'false'
   
   push:
     branches:
@@ -44,17 +44,22 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
+
+      - name: Run typecheck & unit tests
+        run: |
+          npm run lint
+          npm test
 
       - name: Build web assets & sync Capacitor Android
         env:
           VITE_ADMOB_APP_ID: ${{ secrets.VITE_ADMOB_APP_ID || 'ca-app-pub-7522304463981205~6666891094' }}
           VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: ${{ secrets.VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN || 'ca-app-pub-7522304463981205/5714928198' }}
+          VITE_ADMOB_REWARDED_ID: ${{ secrets.VITE_ADMOB_REWARDED_ID || '' }}
           VITE_ADMOB_APP_OPEN_ID: ${{ secrets.VITE_ADMOB_APP_OPEN_ID || 'ca-app-pub-7522304463981205/3645655283' }}
           VITE_ADMOB_BANNER_ID: ${{ secrets.VITE_ADMOB_BANNER_ID || 'ca-app-pub-7522304463981205/8720365480' }}
-          VITE_ADMOB_TESTING: ${{ github.event.inputs.admob_testing || 'false' }}
+          VITE_ADMOB_TESTING: ${{ github.event.inputs.admob_testing || 'true' }}
           VITE_ENABLE_DEBUG_PANEL: ${{ github.event.inputs.VITE_ENABLE_DEBUG_PANEL || 'true' }}
         run: |
           npm run build

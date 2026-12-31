@@ -695,4 +695,26 @@ export const EN: Record<string, string> = {
   hub_overview_detail: 'System Overview',
   hub_vault_items: 'Vault Items',
   hub_open_tab_hint: 'Tap any module card to open',
+  // 3D Cave Forge
+  forge_title: 'Cave Forge',
+  forge_open_btn: '3D Forge',
+  forge_mode_synth: 'Synthesis',
+  forge_mode_upgrade: 'Upgrade',
+  forge_strike_synth: 'Forge & Synthesize',
+  forge_strike_upgrade: 'Forge Upgrade',
+  // Leaderboard
+  lb_title: 'Leaderboard',
+  lb_tab_floor: 'Highest Floor',
+  lb_tab_level: 'Level',
+  lb_tab_power: 'Total Power',
+  lb_floor_short: 'Fl.',
+  lb_power: 'Power',
+  // Launch Username & Auth
+  auth_launch_title: 'Enter Noobs-Ways',
+  auth_launch_sub: 'Choose your username and optionally link an account to get started.',
+  auth_username_label: 'Username (required)',
+  auth_random_btn: 'Random',
+  auth_google_btn: 'Continue with Google',
+  auth_guest_btn: 'Play as Guest',
+  auth_email_toggle: 'Sign In / Sign Up with Email',
 };

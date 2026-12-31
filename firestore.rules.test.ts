@@ -23,11 +23,13 @@ describe('Firebase Security Rules & Blueprint Invariants', () => {
         '/users/{userId}',
         '/users/{userId}/private/{docId}',
         '/users/{userId}/saves/{saveId}',
+        '/leaderboard/{entryId}',
       ]),
     );
     expect(rulesText).toContain('match /users/{userId}');
     expect(rulesText).toContain('match /private/{docId}');
     expect(rulesText).toContain('match /saves/{saveId}');
+    expect(rulesText).toContain('match /leaderboard/{entryId}');
   });
 
   it('blocks list scraping, enforces email_verified writes, and isolates PII', () => {
@@ -35,6 +37,8 @@ describe('Firebase Security Rules & Blueprint Invariants', () => {
     expect(rulesText).toContain('request.auth.token.email_verified == true');
     expect(rulesText).toContain("docId == 'profile'");
     expect(rulesText).toContain("saveId == 'main'");
+    expect(rulesText).toContain("existing().entryType == 'player'");
+    expect(rulesText).toContain("allow list: if resource.data.entryType in ['player', 'bot'];");
   });
 
   it('enforces Dirty Dozen guards (ownerId, createdAt/updatedAt server time, hasAll/hasOnly, Master Gate)', () => {

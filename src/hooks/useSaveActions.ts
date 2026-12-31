@@ -60,5 +60,19 @@ export function useSaveActions({
   }, [pushToast, updateSave]);
 
 
-  return {setUsername, setTutorialStep, importSaveJson, replaceSave, wipeSave};
+  const completeOnboarding = useCallback((username: string, accountMode: 'guest' | 'cloud', userId: string | null) => {
+    const clean = username.replace(/\s+/g, ' ').trim().slice(0, 24) || 'Adventurer';
+    updateSave((prev) => ({
+      ...prev,
+      accountMode,
+      userId,
+      profile: {
+        ...prev.profile,
+        username: clean,
+        onboardingCompleted: true,
+      },
+    }));
+  }, [updateSave]);
+
+  return {setUsername, setTutorialStep, completeOnboarding, importSaveJson, replaceSave, wipeSave};
 }
