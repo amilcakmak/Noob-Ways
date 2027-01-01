@@ -3,6 +3,8 @@ import {X} from 'lucide-react';
 import type {HeroId, Language} from '../../core/types';
 import type {OtaUpdaterState} from '../../hooks/useOtaUpdater';
 import {t} from '../../localization';
+import {OTA_CURRENT_RELEASE_DATE} from '../../ota/otaConfig';
+import {formatDisplayVersion} from '../../ota/otaLogic';
 import {VOXEL_BIOMES} from '../../ota/voxelBiomes';
 import {mountVoxelUpdateScene, type VoxelBiomeEvent} from '../../rendering/voxelUpdateScene';
 
@@ -130,7 +132,13 @@ export const UpdatingScreen: React.FC<Props> = ({ota, partyIds, lang}) => {
 
           <div className="flex items-center justify-between text-[11px] font-mono-num opacity-75">
             <span>
-              v{ota.availableRelease?.version ?? ota.currentVersion}
+              {ota.availableRelease
+                ? formatDisplayVersion(
+                    ota.availableRelease.version,
+                    ota.availableRelease.releaseDate,
+                    ota.availableRelease.displayVersion,
+                  )
+                : formatDisplayVersion(ota.currentVersion, OTA_CURRENT_RELEASE_DATE)}
             </span>
             <span>
               {biomeEvt.infecting

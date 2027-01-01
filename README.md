@@ -1,5 +1,7 @@
 # Noobs-Ways
 
+**Current Version:** `v1.1.0 - 2027-01-01` · See [CHANGELOG.md](./CHANGELOG.md) for full release notes.
+
 A mobile-first stylized low-poly **3D idle RPG** built with TypeScript, Three.js, React, Vite, Tailwind CSS, IndexedDB, Firebase Auth & Cloud Firestore sync, Capacitor, and PWA support. The Android APK and Google Play release are the current platform priority; browser and Windows builds come later.
 
 ## Highlights
@@ -8,11 +10,13 @@ A mobile-first stylized low-poly **3D idle RPG** built with TypeScript, Three.js
 - **Dynamic Spectator Camera**: Auto mode transitions from first-person-style (1 hero) toward third-person/isometric as the party grows, with manual override, zoom, and reset.
 - **8 Unique Heroes**: Demirkan (Warrior) & Alin (Healer) unlocked at start; Kael (Archer), Lina (Mage), Boran (Tank), Veyra (Assassin), Aurel (Paladin), and Morvane (Necromancer) unlocked via shards or Hero Boxes.
 - **Depth Systems**: Max Lv.1000 heroes, star ranks, unique 9-node skill trees (auto-allocate & reset), 7 equipment slots, 8 rarities (including Relic effects), guaranteed upgrades, furnace, combine (3→1), runes, auto-equip, auto-sell filters, overflow protection, collectible pets.
+- **Bulk Multipliers & Quick Hero Box Open**: Shared `1x → 5x → 10x → 100x → Max` cycling multiplier for hero leveling, hero boxes (buy/open), and pet upgrades, plus exact `5 / 10 / 15 / 20` quick-open hero box buttons.
+- **Loot Card Visibility & Game Speed Control**: Option to hide dungeon loot cards and process them silently in the background, plus an advanced `1x–999x` speed slider, ON/OFF toggle, and unlimited manual speed input (stepped freeze-free simulation) in Dungeon and PvP.
+- **Local OTA Live Updates & 3D Voxel Updating Screen**: Built on `@capgo/capacitor-updater`, checks GitHub Releases on launch, downloads updates silently in the background, supports optional & mandatory updates, and showcases a 5-biome block-by-block infection-spreading 3D voxel chunk updating screen with live preview in Settings.
 - **Endgame Modes**: 20-section / 60-encounter asynchronous bot PvP (5 attempts, 3h attempt regeneration, and a separate 3h cooldown after the fifth cycle chest is opened), Prestige (+10% permanent additive attack & gold, resets PvP only), simulated offline-capable Clans (boss, war, donations, shop), Main/Daily/Achievement/Event quests.
 - **Dual Themes & Bilingual UI**: Royal Purple & Gold / Weathered Quartz & Dark Gold, full English & Turkish localization.
 - **Offline-First & PWA**: Persistent IndexedDB with backups and localStorage fallback, offline rewards (1h base → 3h/5h/8h cap, never advances floor), installable PWA manifest & service worker.
 - **Cloud Sync (Firebase)**: Integrated with Firebase Auth (Google Sign-In popup) and Cloud Firestore (`firebase-applet-config.json`, `firestore.rules`, `firebase-blueprint.json`). Local IndexedDB guest play continues to work seamlessly offline.
-- **Optional Strategy Advisor**: Express endpoint `/api/strategy` uses Gemini 4 Carbon (`thinking_level: 'high'`) when `GEMINI_API_KEY` is provided, falling back to concise local build advice otherwise.
 
 ## Commands
 
@@ -26,6 +30,29 @@ npm run build        # Production build + PWA service worker
 npm run android:sync # Build web assets and sync the Capacitor Android project
 npm run android:open # Open the Android project in Android Studio
 ```
+
+## Versioning & OTA Releases (GitHub Actions)
+
+Releases follow **SemVer + Date** (`vX.Y.Z - YYYY-MM-DD`).
+
+1. Add a new top section in [`CHANGELOG.md`](./CHANGELOG.md):
+   ```markdown
+   ## [v1.2.0 - 2027-01-10]
+
+   ### Türkçe Notlar
+   - ...
+
+   ### English Notes
+   - ...
+   ```
+2. Bump `"version"` in `package.json` to match.
+3. Push to GitHub. `.github/workflows/ota-release.yml` automatically runs `scripts/extract-changelog.mjs`, builds `dist/` with `VITE_APP_VERSION` and `VITE_APP_RELEASE_DATE`, packages a lean `dist.zip` (excluding unused `assets/aistudio/*` reference screenshots and duplicate `src/assets/*` copies), generates and strictly validates `ota-manifest.json` (`version`, `releaseDate`, `displayVersion`, `zipUrl`, `sha256`, `sizeBytes`, `publishedAt`, `notesTr`, `notesEn`), and publishes a GitHub Release with the extracted changelog body.
+4. You can also test extraction locally with:
+   ```bash
+   node scripts/extract-changelog.mjs --json
+   ```
+
+> **Note:** After adding or updating npm packages (such as `@capgo/capacitor-updater`), refresh `package-lock.json` via `npm install --package-lock-only --legacy-peer-deps` before pushing so GitHub Actions `npm ci --legacy-peer-deps` succeeds.
 
 ## Firebase Setup
 
@@ -48,26 +75,10 @@ To serve production ads, set these public Vite values before `npm run android:sy
 
 The rewarded-interstitial unit is used only for the PvP chest cooldown reduction. Other rewarded placements stay unavailable until dedicated units are configured. The native adapter requests UMP consent information, shows a consent form when one is available and required, and exposes AdMob's privacy options form from Android settings. Configure the corresponding consent messages in AdMob before release.
 
-## Work Plan
+## Next Work
 
-### Completed in this pass
-
-- Corrected the synthesis description from 35% to 15%; the underlying 0.15 chance was already correct.
-- Split `useGameEngine.ts` from 2,318 lines into smaller action and simulation hooks; the main hook is now 378 lines.
-- Added an opt-in Farm Planner toggle to repeat the current floor. It starts off each app session, and normal defeat retreats still apply.
-- Fixed the loot card swipe animation by removing the entrance animation's persistent transform override.
-- Connected Android AdMob through the installed Capacitor plugin with development test units, UMP consent, and an in-app privacy options entry point.
-- Kept the PvP chest cycle at five opens followed by its existing three-hour cooldown.
-- Confirmed the source strings checked for the terminal issue are valid UTF-8. No text encoding changes were made.
-
-### Next work
-
-1. Provide production AdMob unit IDs and validate the native flow on an Android device. Keep the current manifest application ID in sync with the AdMob app.
-2. Set a target progression pace and measure hero skill, floor, equipment, and PvP milestones before changing economy numbers or adding content. The current start balance is 420 gold, while the first three hero skill nodes total 380 gold, so early skill access is a pacing point to review.
-3. Review the loot card animation in the app, then schedule the equipment and synthesis anvil scene and the requested 3D battle polish.
-4. Add the audio service near the final game pass.
+1. Push the `v1.1.0 - 2027-01-01` release (with updated `package-lock.json`) and verify live `ota-manifest.json` on an Android device.
+2. Provide production AdMob unit IDs and validate the native flow on an Android device. Keep the current manifest application ID in sync with the AdMob app.
+3. Set a target progression pace and measure hero skill, floor, equipment, and PvP milestones before changing economy numbers or adding content.
+4. Schedule the equipment and synthesis anvil scene, 3D battle polish, and audio service near the final game pass.
 5. Prepare the Google Play APK/AAB release first. Revisit browser and Windows support afterward.
-
-## Verification Notes
-
-No test, type-check, or Android build was run for this pass. `node_modules` is not present in this workspace. Android ads still need production unit IDs and device validation before release.

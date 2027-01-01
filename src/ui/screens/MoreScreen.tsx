@@ -33,6 +33,8 @@ import type {useGameEngine} from '../../hooks/useGameEngine';
 import type {OtaUpdaterState} from '../../hooks/useOtaUpdater';
 import {getEquippedItemIds, getResolvedAutoSellRules} from '../../inventory/inventorySystem';
 import {t} from '../../localization';
+import {OTA_CURRENT_RELEASE_DATE} from '../../ota/otaConfig';
+import {formatDisplayVersion} from '../../ota/otaLogic';
 import {buildFarmPlannerSummary} from '../../progression/farmPlanner';
 import {getClaimableQuestCount} from '../../progression/questSystem';
 import {getRuneTreeTotalRanks} from '../../progression/runeTreeSystem';
@@ -1178,7 +1180,7 @@ export const MoreScreen: React.FC<{
                   'updates',
                   Download,
                   t(lang, 'ota_group_title'),
-                  `v${ota.currentVersion} · ${
+                  `${formatDisplayVersion(ota.currentVersion, OTA_CURRENT_RELEASE_DATE)} · ${
                     ota.status === 'checking'
                       ? t(lang, 'ota_checking')
                       : ota.status === 'downloading'
@@ -1200,7 +1202,7 @@ export const MoreScreen: React.FC<{
                     <div className="flex items-center justify-between text-xs">
                       <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'ota_current_version')}</span>
                       <span className="font-mono-num font-bold" style={{color: 'var(--nw-accent)'}}>
-                        v{ota.currentVersion}
+                        {formatDisplayVersion(ota.currentVersion, OTA_CURRENT_RELEASE_DATE)}
                       </span>
                     </div>
 
@@ -1228,7 +1230,7 @@ export const MoreScreen: React.FC<{
                               : ota.status === 'upToDate'
                                 ? t(lang, 'ota_up_to_date')
                                 : ota.status === 'ready' && ota.availableRelease
-                                  ? `${t(lang, 'ota_ready_title')}: v${ota.availableRelease.version}`
+                                  ? `${t(lang, 'ota_ready_title')}: ${formatDisplayVersion(ota.availableRelease.version, ota.availableRelease.releaseDate, ota.availableRelease.displayVersion)}`
                                   : t(lang, 'ota_updating_sub')}
                     </p>
 

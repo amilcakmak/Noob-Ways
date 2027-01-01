@@ -64,8 +64,20 @@ export function parseOtaManifest(raw: unknown): OtaManifest | null {
       ? rec.minSupportedVersion.trim()
       : undefined;
 
+  const releaseDate =
+    typeof rec.releaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.releaseDate.trim())
+      ? rec.releaseDate.trim()
+      : undefined;
+
+  const displayVersion =
+    typeof rec.displayVersion === 'string' && rec.displayVersion.trim().length > 0
+      ? rec.displayVersion.trim().slice(0, 80)
+      : undefined;
+
   return {
     version,
+    releaseDate,
+    displayVersion,
     zipUrl,
     sha256,
     sizeBytes: sizeNum,
@@ -75,6 +87,19 @@ export function parseOtaManifest(raw: unknown): OtaManifest | null {
     notesEn: typeof rec.notesEn === 'string' ? rec.notesEn.slice(0, 280) : undefined,
     publishedAt: typeof rec.publishedAt === 'string' ? rec.publishedAt.slice(0, 64) : undefined,
   };
+}
+
+export function formatDisplayVersion(
+  version: string,
+  releaseDate?: string,
+  displayVersion?: string,
+): string {
+  if (displayVersion && displayVersion.trim().length > 0) return displayVersion.trim();
+  const clean = version.trim().replace(/^v/i, '');
+  if (releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate.trim())) {
+    return `v${clean} · ${releaseDate.trim()}`;
+  }
+  return `v${clean}`;
 }
 
 export function isUpdateAvailable(currentVersion: string, manifest: OtaManifest | null): boolean {

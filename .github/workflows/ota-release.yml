@@ -7,7 +7,8 @@ on:
     paths-ignore:
       - 'android/**'
       - 'docs/**'
-      - '*.md'
+      - 'README.md'
+      - 'for-github.md'
   workflow_dispatch:
     inputs:
       force_update:
@@ -16,19 +17,19 @@ on:
         default: false
         type: boolean
       min_supported_version:
-        description: 'Optional minimum version required before forcing update'
+        description: 'Optional minimum SemVer required before forcing update (e.g. 1.0.0)'
         required: false
         default: ''
         type: string
       notes_tr:
-        description: 'Short Turkish release notes'
+        description: 'Optional override for Turkish release notes (blank = read from CHANGELOG.md)'
         required: false
-        default: 'Performans iyileştirmeleri ve içerik güncellemeleri.'
+        default: ''
         type: string
       notes_en:
-        description: 'Short English release notes'
+        description: 'Optional override for English release notes (blank = read from CHANGELOG.md)'
         required: false
-        default: 'Performance improvements and content updates.'
+        default: ''
         type: string
 
 permissions:
@@ -50,12 +51,23 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Compute release version
+      - name: Extract SemVer, date & notes from CHANGELOG.md
         id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(date -u +%Y.%m.%d)-b${{ github.run_number }}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=ota-$VERSION" >> "$GITHUB_OUTPUT"
+          node scripts/extract-changelog.mjs
+          # Read extracted version & date back so we can compute a collision-safe release tag
+          VERSION="$(node -e "import('./scripts/extract-changelog.mjs').then(async m => { const fs = await import('node:fs'); const pkg = JSON.parse(fs.readFileSync('package.json','utf8')); const cl = fs.existsSync('CHANGELOG.md') ? fs.readFileSync('CHANGELOG.md','utf8') : ''; console.log(m.extractLatestChangelog(cl, pkg.version).version); })")"
+          RELEASE_DATE="$(node -e "import('./scripts/extract-changelog.mjs').then(async m => { const fs = await import('node:fs'); const pkg = JSON.parse(fs.readFileSync('package.json','utf8')); const cl = fs.existsSync('CHANGELOG.md') ? fs.readFileSync('CHANGELOG.md','utf8') : ''; console.log(m.extractLatestChangelog(cl, pkg.version).releaseDate); })")"
+          BASE_TAG="ota-v${VERSION}-${RELEASE_DATE}"
+          if gh release view "$BASE_TAG" >/dev/null 2>&1; then
+            TAG="${BASE_TAG}-r${{ github.run_number }}"
+          else
+            TAG="$BASE_TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
 
       - name: Run typecheck & unit tests
         run: |
@@ -65,6 +77,7 @@ jobs:
       - name: Build web bundle
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_APP_RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
           VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
           VITE_ADMOB_APP_ID: ${{ secrets.VITE_ADMOB_APP_ID || 'ca-app-pub-7522304463981205~6666891094' }}
           VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: ${{ secrets.VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN || 'ca-app-pub-7522304463981205/5714928198' }}
@@ -75,37 +88,66 @@ jobs:
           VITE_ENABLE_DEBUG_PANEL: ${{ secrets.VITE_ENABLE_DEBUG_PANEL || 'false' }}
         run: npm run build
 
-      - name: Package dist.zip and ota-manifest.json
+      - name: Package dist.zip & validate ota-manifest.json
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
+          DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
           TAG: ${{ steps.ver.outputs.tag }}
           REPO: ${{ github.repository }}
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
           MIN_VERSION: ${{ github.event.inputs.min_supported_version || '' }}
-          NOTES_TR: ${{ github.event.inputs.notes_tr || 'Yeni iyileştirmeler ve içerik güncellemeleri hazır.' }}
-          NOTES_EN: ${{ github.event.inputs.notes_en || 'New improvements and content updates are ready.' }}
+          OVERRIDE_NOTES_TR: ${{ github.event.inputs.notes_tr || '' }}
+          OVERRIDE_NOTES_EN: ${{ github.event.inputs.notes_en || '' }}
+          AUTO_NOTES_TR: ${{ steps.ver.outputs.notes_tr }}
+          AUTO_NOTES_EN: ${{ steps.ver.outputs.notes_en }}
         run: |
-          mkdir -p ota-out
-          (cd dist && zip -qr ../ota-out/dist.zip .)
-          SHA256="$(sha256sum ota-out/dist.zip | awk '{print $1}')"
-          SIZE_BYTES="$(wc -c < ota-out/dist.zip | tr -d ' ')"
-          ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/dist.zip"
-          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          rm -rf ota-out && mkdir -p ota-out
+          # Exclude non-runtime reference screenshots/files so mobile OTA stays lean
+          (cd dist && zip -qr ../ota-out/dist.zip . -x "assets/aistudio/*" "src/assets/*")
+          export SHA256="$(sha256sum ota-out/dist.zip | awk '{print $1}')"
+          export SIZE_BYTES="$(wc -c < ota-out/dist.zip | tr -d ' ')"
+          export ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/dist.zip"
+          export PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           node -e '
             const fs = require("fs");
+            const notesTr = (process.env.OVERRIDE_NOTES_TR || process.env.AUTO_NOTES_TR || "Yeni iyileştirmeler hazır.").slice(0, 280);
+            const notesEn = (process.env.OVERRIDE_NOTES_EN || process.env.AUTO_NOTES_EN || "New improvements are ready.").slice(0, 280);
             const manifest = {
               version: process.env.VERSION,
+              releaseDate: process.env.RELEASE_DATE,
+              displayVersion: process.env.DISPLAY_VERSION,
               zipUrl: process.env.ZIP_URL,
               sha256: process.env.SHA256,
               sizeBytes: Number(process.env.SIZE_BYTES),
               forceUpdate: process.env.FORCE_UPDATE === "true",
               minSupportedVersion: process.env.MIN_VERSION || undefined,
-              notesTr: process.env.NOTES_TR,
-              notesEn: process.env.NOTES_EN,
+              notesTr,
+              notesEn,
               publishedAt: process.env.PUBLISHED_AT,
             };
-            fs.writeFileSync("ota-out/ota-manifest.json", JSON.stringify(manifest, null, 2));
+            // Strict validation: never publish an incomplete manifest
+            if (!manifest.version || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
+              throw new Error("Invalid manifest.version: " + manifest.version);
+            }
+            if (!manifest.zipUrl || !manifest.zipUrl.startsWith("https://")) {
+              throw new Error("Invalid manifest.zipUrl: " + manifest.zipUrl);
+            }
+            if (!manifest.sha256 || !/^[0-9a-f]{64}$/.test(manifest.sha256)) {
+              throw new Error("Invalid manifest.sha256: " + manifest.sha256);
+            }
+            if (!Number.isFinite(manifest.sizeBytes) || manifest.sizeBytes <= 0) {
+              throw new Error("Invalid manifest.sizeBytes: " + manifest.sizeBytes);
+            }
+            const out = JSON.stringify(manifest, null, 2);
+            fs.writeFileSync("ota-out/ota-manifest.json", out);
+            console.log("Verified ota-manifest.json:\n" + out);
           '
+
+      - name: Write GitHub Release body
+        env:
+          RELEASE_BODY: ${{ steps.ver.outputs.release_body }}
+        run: printf '%s\n' "$RELEASE_BODY" > ota-out/release-notes.md
 
       - name: Publish GitHub Release
         env:
@@ -115,5 +157,5 @@ jobs:
             ota-out/dist.zip \
             ota-out/ota-manifest.json \
             --latest \
-            --title "OTA Update ${{ steps.ver.outputs.version }}" \
-            --notes "${{ github.event.inputs.notes_tr || 'Otomatik web güncelleme paketi.' }}"
+            --title "${{ steps.ver.outputs.display_version }}" \
+            --notes-file ota-out/release-notes.md

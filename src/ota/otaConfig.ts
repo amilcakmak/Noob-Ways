@@ -1,5 +1,7 @@
 export interface OtaManifest {
   version: string;
+  releaseDate?: string;
+  displayVersion?: string;
   zipUrl: string;
   sha256?: string;
   sizeBytes?: number;
@@ -25,7 +27,12 @@ const env = import.meta.env ?? {};
 export const OTA_CURRENT_VERSION: string =
   typeof env.VITE_APP_VERSION === 'string' && env.VITE_APP_VERSION.trim().length > 0
     ? env.VITE_APP_VERSION.trim()
-    : '1.0.0';
+    : '1.1.0';
+
+export const OTA_CURRENT_RELEASE_DATE: string =
+  typeof env.VITE_APP_RELEASE_DATE === 'string' && env.VITE_APP_RELEASE_DATE.trim().length > 0
+    ? env.VITE_APP_RELEASE_DATE.trim()
+    : '2027-01-01';
 
 /**
  * URL to the ota-manifest.json file published as a GitHub Release asset.

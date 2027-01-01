@@ -2,10 +2,12 @@ import {describe, expect, it} from 'vitest';
 import {
   compareVersions,
   formatBytes,
+  formatDisplayVersion,
   isUpdateAvailable,
   isUpdateMandatory,
   parseOtaManifest,
 } from '../ota/otaLogic';
+import {extractLatestChangelog} from '../../scripts/extract-changelog.mjs';
 import {
   VOXEL_BIOMES,
   infectionWaveDistance,
@@ -89,6 +91,60 @@ describe('OTA version comparison and manifest validation', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(150 * 1024)).toBe('150 KB');
     expect(formatBytes(2.5 * 1024 * 1024)).toBe('2.5 MB');
+  });
+
+  it('parses releaseDate and displayVersion and formats display strings consistently', () => {
+    const parsed = parseOtaManifest({
+      version: '1.1.0',
+      releaseDate: '2027-01-01',
+      displayVersion: 'v1.1.0 - 2027-01-01',
+      zipUrl: 'https://github.com/amilcakmak/Noob-Ways/releases/download/v1.1.0/dist.zip',
+      sha256: 'b'.repeat(64),
+      sizeBytes: 15_000_000,
+    });
+    expect(parsed?.releaseDate).toBe('2027-01-01');
+    expect(parsed?.displayVersion).toBe('v1.1.0 - 2027-01-01');
+
+    // Invalid date format is stripped
+    const badDate = parseOtaManifest({
+      version: '1.1.0',
+      releaseDate: '01/01/2027',
+      zipUrl: 'https://example.com/dist.zip',
+    });
+    expect(badDate?.releaseDate).toBeUndefined();
+
+    expect(formatDisplayVersion('1.1.0', '2027-01-01', 'v1.1.0 - 2027-01-01')).toBe('v1.1.0 - 2027-01-01');
+    expect(formatDisplayVersion('1.1.0', '2027-01-01')).toBe('v1.1.0 · 2027-01-01');
+    expect(formatDisplayVersion('v1.1.0')).toBe('v1.1.0');
+  });
+
+  it('extracts latest SemVer + date and bilingual notes from CHANGELOG markdown', () => {
+    const sample = `# Changelog
+
+## [v1.2.0 - 2027-02-15]
+
+### Türkçe Notlar
+- **Yeni mod** eklendi.
+- \`ota-manifest.json\` doğrulaması güncellendi.
+
+### English Notes
+- Added **new mode**.
+- Updated \`ota-manifest.json\` validation.
+
+## [v1.1.0 - 2027-01-01]
+
+### Türkçe Notlar
+- Eski sürüm.
+`;
+    const extracted = extractLatestChangelog(sample, '1.0.0', '2027-01-01');
+    expect(extracted.version).toBe('1.2.0');
+    expect(extracted.releaseDate).toBe('2027-02-15');
+    expect(extracted.displayVersion).toBe('v1.2.0 - 2027-02-15');
+    expect(extracted.notesTr).toContain('Yeni mod eklendi.');
+    expect(extracted.notesTr).toContain('ota-manifest.json doğrulaması güncellendi.');
+    expect(extracted.notesEn).toContain('Added new mode.');
+    expect(extracted.releaseBody).toContain('## v1.2.0 - 2027-02-15');
+    expect(extracted.releaseBody).not.toContain('Eski sürüm.');
   });
 });
 

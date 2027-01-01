@@ -3,7 +3,8 @@ import {Download} from 'lucide-react';
 import type {Language} from '../../core/types';
 import type {OtaUpdaterState} from '../../hooks/useOtaUpdater';
 import {t} from '../../localization';
-import {formatBytes} from '../../ota/otaLogic';
+import {OTA_CURRENT_RELEASE_DATE} from '../../ota/otaConfig';
+import {formatBytes, formatDisplayVersion} from '../../ota/otaLogic';
 import {Modal} from './Modal';
 
 interface Props {
@@ -34,11 +35,11 @@ export const UpdatePromptModal: React.FC<Props> = ({ota, lang}) => {
           </div>
           <div className="min-w-0">
             <div className="font-display text-sm font-bold truncate" style={{color: 'var(--nw-text)'}}>
-              v{release.version}
+              {formatDisplayVersion(release.version, release.releaseDate, release.displayVersion)}
               {sizeLabel ? ` · ${sizeLabel}` : ''}
             </div>
             <div className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
-              {t(lang, 'ota_current_version')}: v{ota.currentVersion}
+              {t(lang, 'ota_current_version')}: {formatDisplayVersion(ota.currentVersion, OTA_CURRENT_RELEASE_DATE)}
             </div>
           </div>
         </div>

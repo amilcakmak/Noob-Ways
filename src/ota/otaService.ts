@@ -1,4 +1,4 @@
-import {Capacitor} from '@capacitor/core';
+import {Capacitor, CapacitorHttp} from '@capacitor/core';
 import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {
   OTA_CURRENT_VERSION,
@@ -67,11 +67,32 @@ export function writeReadyBundleCache(record: ReadyBundleRecord | null): void {
 
 export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<OtaManifest | null> {
   if (!manifestUrl) return null;
+  const sep = manifestUrl.includes('?') ? '&' : '?';
+  const bustedUrl = `${manifestUrl}${sep}t=${Date.now()}`;
+
+  // Use native HTTP on Android/iOS so GitHub Releases 302 redirects to
+  // objects.githubusercontent.com never fail with WebView CORS errors.
+  if (isNativeOtaSupported()) {
+    const res = await CapacitorHttp.get({
+      url: bustedUrl,
+      connectTimeout: OTA_REQUEST_TIMEOUT_MS,
+      readTimeout: OTA_REQUEST_TIMEOUT_MS,
+      headers: {
+        'Cache-Control': 'no-cache',
+        Accept: 'application/json',
+      },
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const payload = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    return parseOtaManifest(payload);
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), OTA_REQUEST_TIMEOUT_MS);
   try {
-    const sep = manifestUrl.includes('?') ? '&' : '?';
-    const res = await fetch(`${manifestUrl}${sep}t=${Date.now()}`, {
+    const res = await fetch(bustedUrl, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal,
