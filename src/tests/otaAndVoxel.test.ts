@@ -1,14 +1,21 @@
 import {describe, expect, it} from 'vitest';
 import {
+  OTA_DEFAULT_MANIFEST_URL,
+  OTA_MANIFEST_URL,
+} from '../ota/otaConfig';
+import {
+  appendDiagnosticLog,
   compareVersions,
   deriveGitHubReleasesApiUrl,
   formatBytes,
+  formatDiagnosticReport,
   formatDisplayVersion,
   formatRelativeReleaseTime,
   isUpdateAvailable,
   isUpdateMandatory,
   parseGitHubReleases,
   parseOtaManifest,
+  resolveActiveBundleVersion,
 } from '../ota/otaLogic';
 import {
   extractLatestChangelog,
@@ -247,6 +254,52 @@ describe('OTA version comparison and manifest validation', () => {
     expect(parsed[0].notesTr).toBe('Hız iyileşti.');
     expect(parsed[0].notesEn).toBe('Speed improved.');
     expect(parsed[0].manifestUrl).toContain('ota-manifest.json');
+  });
+
+  it('defaults to the amilcakmak/Noob-Ways OTA manifest URL when env var is unset', () => {
+    expect(OTA_DEFAULT_MANIFEST_URL).toBe(
+      'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
+    );
+    expect(OTA_MANIFEST_URL).toMatch(/^https:\/\//);
+  });
+
+  it('ignores builtin APK versionName when resolving active OTA bundle version', () => {
+    // Exact payload observed in Android Logcat on first launch
+    expect(resolveActiveBundleVersion('builtin', '1.0', '1.1.0')).toBe('1.1.0');
+    expect(resolveActiveBundleVersion('', '1.0', '1.1.0')).toBe('1.1.0');
+    expect(resolveActiveBundleVersion('bundle-abc123', 'builtin', '1.1.0')).toBe('1.1.0');
+    expect(resolveActiveBundleVersion('bundle-abc123', '1.1.0-b5', '1.1.0')).toBe('1.1.0-b5');
+  });
+
+  it('caps diagnostic log ring buffer and formats shareable plain-text reports', () => {
+    let logs = [] as ReturnType<typeof appendDiagnosticLog>;
+    for (let i = 1; i <= 5; i++) {
+      logs = appendDiagnosticLog(
+        logs,
+        {id: i, timestamp: `12:00:0${i}`, level: i === 5 ? 'error' : 'info', tag: 'test', message: `msg-${i}`},
+        3,
+      );
+    }
+    expect(logs.length).toBe(3);
+    expect(logs[0].message).toBe('msg-3');
+    expect(logs[2].message).toBe('msg-5');
+
+    const report = formatDiagnosticReport(
+      {
+        bundleId: 'builtin',
+        bundleVersion: '1.0',
+        nativeVersion: '1.0',
+        activeVersion: '1.1.0',
+        manifestUrl: OTA_DEFAULT_MANIFEST_URL,
+        releasesApiUrl: 'https://api.github.com/repos/amilcakmak/Noob-Ways/releases?per_page=20',
+        manifestSource: 'default',
+      },
+      logs,
+    );
+    expect(report).toContain('activeVersion=1.1.0');
+    expect(report).toContain('bundleId=builtin');
+    expect(report).toContain('manifestSource=default');
+    expect(report).toContain('[ERROR] [test] msg-5');
   });
 });
 

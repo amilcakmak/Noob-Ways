@@ -3,17 +3,24 @@ import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {
   OTA_CURRENT_VERSION,
   OTA_HISTORY_LIMIT,
+  OTA_MANIFEST_SOURCE,
   OTA_MANIFEST_URL,
+  OTA_MAX_DIAGNOSTIC_LOGS,
   OTA_RELEASES_API_URL,
   OTA_REQUEST_TIMEOUT_MS,
   OTA_STORAGE_KEY_READY,
+  type OtaBundleDiagnostics,
+  type OtaDiagnosticLog,
+  type OtaLogLevel,
   type OtaManifest,
   type OtaReleaseEntry,
 } from './otaConfig';
 import {
+  appendDiagnosticLog,
   deriveGitHubReleasesApiUrl,
   parseGitHubReleases,
   parseOtaManifest,
+  resolveActiveBundleVersion,
 } from './otaLogic';
 
 export interface ReadyBundleRecord {
@@ -21,29 +28,159 @@ export interface ReadyBundleRecord {
   bundleId: string;
 }
 
+export interface OtaManifestFetchResult {
+  manifest: OtaManifest | null;
+  error: string | null;
+}
+
+export interface OtaReleaseHistoryResult {
+  entries: OtaReleaseEntry[];
+  error: string | null;
+  source: 'api' | 'manifest' | 'none';
+}
+
+type LogListener = (logs: OtaDiagnosticLog[]) => void;
+
+let diagnosticLogs: OtaDiagnosticLog[] = [];
+let nextLogId = 1;
+const logListeners = new Set<LogListener>();
+
+function emitLogListeners(): void {
+  const snapshot = diagnosticLogs;
+  for (const listener of logListeners) {
+    try {
+      listener(snapshot);
+    } catch {
+      // Never break OTA pipeline because of a UI subscriber
+    }
+  }
+}
+
+export function addOtaLog(level: OtaLogLevel, tag: string, message: string): void {
+  const now = new Date();
+  const timestamp = now.toTimeString().slice(0, 8);
+  const entry: OtaDiagnosticLog = {
+    id: nextLogId++,
+    timestamp,
+    level,
+    tag,
+    message,
+  };
+  diagnosticLogs = appendDiagnosticLog(diagnosticLogs, entry, OTA_MAX_DIAGNOSTIC_LOGS);
+
+  const line = `[NoobsWays OTA] [${tag}] ${message}`;
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+
+  emitLogListeners();
+}
+
+export function getOtaLogs(): OtaDiagnosticLog[] {
+  return diagnosticLogs;
+}
+
+export function clearOtaLogs(): void {
+  diagnosticLogs = [];
+  emitLogListeners();
+}
+
+export function subscribeOtaLogs(listener: LogListener): () => void {
+  logListeners.add(listener);
+  listener(diagnosticLogs);
+  return () => {
+    logListeners.delete(listener);
+  };
+}
+
+export function createInitialDiagnostics(): OtaBundleDiagnostics {
+  const releasesApiUrl = deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ?? '';
+  return {
+    bundleId: isNativeOtaSupported() ? 'checking...' : 'web',
+    bundleVersion: OTA_CURRENT_VERSION,
+    nativeVersion: isNativeOtaSupported() ? 'unknown' : 'web',
+    activeVersion: OTA_CURRENT_VERSION,
+    manifestUrl: OTA_MANIFEST_URL,
+    releasesApiUrl,
+    manifestSource: OTA_MANIFEST_SOURCE,
+  };
+}
+
 export function isNativeOtaSupported(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return 'Unknown error';
+  }
 }
 
 export async function notifyOtaAppReady(): Promise<void> {
   if (!isNativeOtaSupported()) return;
   try {
     await CapacitorUpdater.notifyAppReady();
-  } catch {
-    // Non-fatal: plugin may already be notified or unavailable in older shells
+    addOtaLog('info', 'ready', 'notifyAppReady() succeeded');
+  } catch (err) {
+    addOtaLog('warn', 'ready', `notifyAppReady() warning: ${describeError(err)}`);
+  }
+}
+
+export async function getActiveBundleInfo(): Promise<OtaBundleDiagnostics> {
+  const releasesApiUrl = deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ?? '';
+  if (!isNativeOtaSupported()) {
+    return {
+      bundleId: 'web',
+      bundleVersion: OTA_CURRENT_VERSION,
+      nativeVersion: 'web',
+      activeVersion: OTA_CURRENT_VERSION,
+      manifestUrl: OTA_MANIFEST_URL,
+      releasesApiUrl,
+      manifestSource: OTA_MANIFEST_SOURCE,
+    };
+  }
+
+  try {
+    const info = await CapacitorUpdater.current();
+    const bundleId = info?.bundle?.id ?? 'unknown';
+    const bundleVersion = info?.bundle?.version ?? '';
+    const nativeVersion = info?.native ?? 'unknown';
+    const activeVersion = resolveActiveBundleVersion(bundleId, bundleVersion, OTA_CURRENT_VERSION);
+    addOtaLog(
+      'info',
+      'bundle',
+      `id=${bundleId} bundleVer=${bundleVersion || '(empty)'} native=${nativeVersion} -> active=${activeVersion}`,
+    );
+    return {
+      bundleId,
+      bundleVersion: bundleVersion || 'unknown',
+      nativeVersion,
+      activeVersion,
+      manifestUrl: OTA_MANIFEST_URL,
+      releasesApiUrl,
+      manifestSource: OTA_MANIFEST_SOURCE,
+    };
+  } catch (err) {
+    addOtaLog('warn', 'bundle', `current() failed: ${describeError(err)}`);
+    return {
+      bundleId: 'unknown',
+      bundleVersion: OTA_CURRENT_VERSION,
+      nativeVersion: 'unknown',
+      activeVersion: OTA_CURRENT_VERSION,
+      manifestUrl: OTA_MANIFEST_URL,
+      releasesApiUrl,
+      manifestSource: OTA_MANIFEST_SOURCE,
+    };
   }
 }
 
 export async function getActiveBundleVersion(): Promise<string> {
-  if (!isNativeOtaSupported()) return OTA_CURRENT_VERSION;
-  try {
-    const info = await CapacitorUpdater.current();
-    const ver = info?.bundle?.version;
-    if (ver && ver !== 'builtin') return ver;
-  } catch {
-    // Fallback to build-time version string
-  }
-  return OTA_CURRENT_VERSION;
+  const diag = await getActiveBundleInfo();
+  return diag.activeVersion;
 }
 
 export function readReadyBundleCache(): ReadyBundleRecord | null {
@@ -72,9 +209,23 @@ export function writeReadyBundleCache(record: ReadyBundleRecord | null): void {
   }
 }
 
-async function fetchJsonGet(url: string): Promise<unknown> {
+function summarizeBodySnippet(data: unknown): string {
+  try {
+    const raw = typeof data === 'string' ? data : JSON.stringify(data);
+    if (!raw) return '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, 120);
+  } catch {
+    return '';
+  }
+}
+
+async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
   const sep = url.includes('?') ? '&' : '?';
   const bustedUrl = `${url}${sep}t=${Date.now()}`;
+  const isGitHubApi = /^https:\/\/api\.github\.com\//i.test(url);
+  const acceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
+
+  addOtaLog('info', tag, `GET ${url}`);
 
   // Use native HTTP on Android/iOS so GitHub Releases 302 redirects to
   // objects.githubusercontent.com never fail with WebView CORS errors.
@@ -85,13 +236,28 @@ async function fetchJsonGet(url: string): Promise<unknown> {
       readTimeout: OTA_REQUEST_TIMEOUT_MS,
       headers: {
         'Cache-Control': 'no-cache',
-        Accept: 'application/json',
+        Accept: acceptHeader,
+        // GitHub REST API rejects non-browser clients without a User-Agent (HTTP 403)
+        'User-Agent': 'Noobs-Ways-Android-OTA/1.0',
       },
     });
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`HTTP ${res.status}`);
+      const snippet = summarizeBodySnippet(res.data);
+      const msg = snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`;
+      addOtaLog('error', tag, msg);
+      throw new Error(msg);
     }
-    return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    addOtaLog('info', tag, `HTTP ${res.status} OK`);
+    if (typeof res.data === 'string') {
+      try {
+        return JSON.parse(res.data);
+      } catch (err) {
+        const msg = `Invalid JSON response: ${describeError(err)}`;
+        addOtaLog('error', tag, msg);
+        throw new Error(msg);
+      }
+    }
+    return res.data;
   }
 
   const controller = new AbortController();
@@ -100,50 +266,109 @@ async function fetchJsonGet(url: string): Promise<unknown> {
     const res = await fetch(bustedUrl, {
       method: 'GET',
       cache: 'no-store',
-      headers: {Accept: 'application/json'},
+      headers: {Accept: acceptHeader},
       signal: controller.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const msg = `HTTP ${res.status}`;
+      addOtaLog('error', tag, msg);
+      throw new Error(msg);
+    }
+    addOtaLog('info', tag, `HTTP ${res.status} OK`);
     return await res.json();
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      const msg = `Request timed out (${OTA_REQUEST_TIMEOUT_MS}ms)`;
+      addOtaLog('error', tag, msg);
+      throw new Error(msg);
+    }
+    throw err;
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<OtaManifest | null> {
-  if (!manifestUrl) return null;
-  try {
-    const json = await fetchJsonGet(manifestUrl);
-    return parseOtaManifest(json);
-  } catch {
-    return null;
+export async function fetchOtaManifestResult(
+  manifestUrl = OTA_MANIFEST_URL,
+): Promise<OtaManifestFetchResult> {
+  if (!manifestUrl) {
+    const msg = 'Manifest URL is empty';
+    addOtaLog('error', 'manifest', msg);
+    return {manifest: null, error: msg};
   }
+  try {
+    const json = await fetchJsonGet(manifestUrl, 'manifest');
+    const parsed = parseOtaManifest(json);
+    if (!parsed) {
+      const msg = 'Manifest validation failed (missing version or https zipUrl)';
+      addOtaLog('error', 'manifest', msg);
+      return {manifest: null, error: msg};
+    }
+    addOtaLog(
+      'info',
+      'manifest',
+      `Parsed v${parsed.version} force=${parsed.forceUpdate} sha256=${parsed.sha256 ? 'yes' : 'no'}`,
+    );
+    return {manifest: parsed, error: null};
+  } catch (err) {
+    const msg = describeError(err);
+    addOtaLog('error', 'manifest', `Failed: ${msg}`);
+    return {manifest: null, error: msg};
+  }
+}
+
+export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<OtaManifest | null> {
+  const res = await fetchOtaManifestResult(manifestUrl);
+  return res.manifest;
 }
 
 /**
  * Fetches up to the last 10 published OTA releases from GitHub Releases API,
  * falling back gracefully to the single latest ota-manifest.json if the API is
- * unavailable or rate-limited.
+ * unavailable or rate-limited, while preserving the real error reason when both fail.
  */
+export async function fetchOtaReleaseHistoryResult(
+  manifestUrl = OTA_MANIFEST_URL,
+  explicitApiUrl = OTA_RELEASES_API_URL,
+  limit = OTA_HISTORY_LIMIT,
+): Promise<OtaReleaseHistoryResult> {
+  let apiError: string | null = null;
+  const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
+  if (apiUrl) {
+    try {
+      const payload = await fetchJsonGet(apiUrl, 'history-api');
+      const entries = parseGitHubReleases(payload, limit);
+      if (entries.length > 0) {
+        addOtaLog('info', 'history-api', `Loaded ${entries.length} release(s)`);
+        return {entries, error: null, source: 'api'};
+      }
+      apiError = 'GitHub Releases API returned 0 valid OTA releases';
+      addOtaLog('warn', 'history-api', apiError);
+    } catch (err) {
+      apiError = describeError(err);
+      addOtaLog('warn', 'history-api', `Fallback to manifest: ${apiError}`);
+    }
+  } else {
+    addOtaLog('warn', 'history-api', 'Could not derive GitHub Releases API URL');
+  }
+
+  const latest = await fetchOtaManifestResult(manifestUrl);
+  if (latest.manifest) {
+    addOtaLog('info', 'history', `Fallback loaded latest v${latest.manifest.version}`);
+    return {entries: [{...latest.manifest, source: 'manifest'}], error: null, source: 'manifest'};
+  }
+
+  const combinedError = latest.error || apiError || 'No OTA releases available';
+  return {entries: [], error: combinedError, source: 'none'};
+}
+
 export async function fetchOtaReleaseHistory(
   manifestUrl = OTA_MANIFEST_URL,
   explicitApiUrl = OTA_RELEASES_API_URL,
   limit = OTA_HISTORY_LIMIT,
 ): Promise<OtaReleaseEntry[]> {
-  const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
-  if (apiUrl) {
-    try {
-      const payload = await fetchJsonGet(apiUrl);
-      const entries = parseGitHubReleases(payload, limit);
-      if (entries.length > 0) return entries;
-    } catch {
-      // Fallback to single latest manifest below
-    }
-  }
-
-  const latest = await fetchOtaManifest(manifestUrl);
-  if (!latest) return [];
-  return [{...latest, source: 'manifest'}];
+  const res = await fetchOtaReleaseHistoryResult(manifestUrl, explicitApiUrl, limit);
+  return res.entries;
 }
 
 export async function downloadOtaBundle(
@@ -168,12 +393,38 @@ export async function downloadOtaBundle(
     }
   }
 
+  const validChecksum =
+    targetManifest.sha256 && /^[0-9a-f]{64}$/i.test(targetManifest.sha256)
+      ? targetManifest.sha256.toLowerCase()
+      : undefined;
+
+  addOtaLog(
+    'info',
+    'download',
+    `Starting v${targetManifest.version} checksum=${validChecksum ? 'yes' : 'none'} url=${targetManifest.zipUrl}`,
+  );
+
+  let lastLoggedQuarter = -1;
   const handle = await CapacitorUpdater.addListener('updaterEvent', (evt) => {
-    if (evt?.type === 'download') {
+    if (!evt) return;
+    if (evt.type === 'download') {
       const pct = typeof evt.data?.percent === 'number'
         ? Math.max(0, Math.min(100, Math.round(evt.data.percent)))
         : 0;
+      const quarter = Math.floor(pct / 25);
+      if (quarter > lastLoggedQuarter) {
+        lastLoggedQuarter = quarter;
+        addOtaLog('info', 'capgo', `download progress ${pct}%`);
+      }
       onProgress(pct);
+    } else if (evt.type === 'downloadComplete') {
+      addOtaLog('info', 'capgo', `downloadComplete id=${evt.data?.bundle?.id ?? 'unknown'}`);
+    } else if (evt.type === 'downloadFailed') {
+      addOtaLog('error', 'capgo', `downloadFailed ver=${evt.data?.version ?? 'unknown'}`);
+    } else if (evt.type === 'updateFailed') {
+      addOtaLog('error', 'capgo', `updateFailed id=${evt.data?.bundle?.id ?? 'unknown'}`);
+    } else if (evt.type === 'set') {
+      addOtaLog('info', 'capgo', `set id=${evt.data?.bundle?.id ?? 'unknown'}`);
     }
   });
 
@@ -181,15 +432,19 @@ export async function downloadOtaBundle(
     const info = await CapacitorUpdater.download({
       url: targetManifest.zipUrl,
       version: targetManifest.version,
-      checksum: targetManifest.sha256,
+      ...(validChecksum ? {checksum: validChecksum} : {}),
     });
     onProgress(100);
     const record: ReadyBundleRecord = {
       version: targetManifest.version,
       bundleId: info.id,
     };
+    addOtaLog('info', 'download', `Completed v${record.version} id=${record.bundleId}`);
     writeReadyBundleCache(record);
     return record;
+  } catch (err) {
+    addOtaLog('error', 'download', `Failed v${targetManifest.version}: ${describeError(err)}`);
+    throw err;
   } finally {
     await handle.remove();
   }
@@ -197,6 +452,12 @@ export async function downloadOtaBundle(
 
 export async function applyOtaBundle(bundleId: string): Promise<void> {
   if (!isNativeOtaSupported()) return;
+  addOtaLog('info', 'apply', `Applying bundle id=${bundleId}`);
   writeReadyBundleCache(null);
-  await CapacitorUpdater.set({id: bundleId});
+  try {
+    await CapacitorUpdater.set({id: bundleId});
+  } catch (err) {
+    addOtaLog('error', 'apply', `set(${bundleId}) failed: ${describeError(err)}`);
+    throw err;
+  }
 }

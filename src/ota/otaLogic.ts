@@ -1,4 +1,4 @@
-import type {OtaManifest, OtaReleaseEntry} from './otaConfig';
+import type {OtaBundleDiagnostics, OtaDiagnosticLog, OtaManifest, OtaReleaseEntry} from './otaConfig';
 import type {Language} from '../core/types';
 
 /**
@@ -329,4 +329,60 @@ export function parseGitHubReleases(raw: unknown, limit = 10): OtaReleaseEntry[]
   });
 
   return entries.slice(0, Math.max(1, limit));
+}
+
+/**
+ * Determines the effective running OTA version from Capgo's current() bundle info.
+ * Crucially checks `bundleId !== 'builtin'` because on Android APKs Capgo reports
+ * `{ id: "builtin", version: "1.0" }` (matching native versionName) rather than
+ * `version: "builtin"`.
+ */
+export function resolveActiveBundleVersion(
+  bundleId: string | undefined,
+  bundleVersion: string | undefined,
+  fallbackVersion: string,
+): string {
+  const id = typeof bundleId === 'string' ? bundleId.trim() : '';
+  const ver = typeof bundleVersion === 'string' ? bundleVersion.trim() : '';
+  if (id && id !== 'builtin' && ver && ver !== 'builtin') {
+    return ver;
+  }
+  return fallbackVersion;
+}
+
+/**
+ * Appends a diagnostic log entry into a bounded ring buffer.
+ */
+export function appendDiagnosticLog(
+  existing: OtaDiagnosticLog[],
+  entry: OtaDiagnosticLog,
+  maxEntries = 40,
+): OtaDiagnosticLog[] {
+  const limit = Math.max(1, maxEntries);
+  const next = [...existing, entry];
+  return next.length > limit ? next.slice(next.length - limit) : next;
+}
+
+/**
+ * Builds a compact plain-text diagnostic report suitable for sharing or pasting.
+ */
+export function formatDiagnosticReport(
+  diag: OtaBundleDiagnostics,
+  logs: OtaDiagnosticLog[],
+): string {
+  const header = [
+    'Noobs-Ways OTA Diagnostics',
+    `activeVersion=${diag.activeVersion}`,
+    `bundleId=${diag.bundleId || 'unknown'}`,
+    `bundleVersion=${diag.bundleVersion || 'unknown'}`,
+    `nativeVersion=${diag.nativeVersion || 'unknown'}`,
+    `manifestSource=${diag.manifestSource}`,
+    `manifestUrl=${diag.manifestUrl || '(empty)'}`,
+    `releasesApiUrl=${diag.releasesApiUrl || '(none)'}`,
+    '---',
+  ];
+  const lines = logs.map(
+    (l) => `${l.timestamp} [${l.level.toUpperCase()}] [${l.tag}] ${l.message}`,
+  );
+  return [...header, ...(lines.length > 0 ? lines : ['(no logs)'])].join('\n');
 }

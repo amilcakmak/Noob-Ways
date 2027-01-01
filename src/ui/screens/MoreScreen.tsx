@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Copy,
   Database,
   Download,
   Palette,
@@ -13,6 +14,8 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  Terminal,
+  Trash2,
   User,
 } from 'lucide-react';
 import {RARITY_ORDER} from '../../config/balance';
@@ -101,29 +104,41 @@ export const MoreScreen: React.FC<{
     data: false,
   });
   const [otaNowMs, setOtaNowMs] = useState(() => Date.now());
+  const [otaDiagOpen, setOtaDiagOpen] = useState(false);
   const historyAutoFetchedRef = useRef(false);
 
   const {user: cloudUser, configured: firebaseConfigured} = useFirebase();
 
+  const otaManifestConfigured = ota?.manifestConfigured ?? false;
+  const otaRefreshHistory = ota?.refreshReleaseHistory;
+  const otaHistoryCount = ota?.releaseHistory.length ?? 0;
+  const otaHistoryLoading = ota?.historyLoading ?? false;
+
   useEffect(() => {
-    if (!openGroups.updates || !ota) return;
+    if (!openGroups.updates || !otaRefreshHistory) return;
     setOtaNowMs(Date.now());
     const timer = window.setInterval(() => {
       setOtaNowMs(Date.now());
     }, 30_000);
 
     if (
-      ota.manifestConfigured &&
+      otaManifestConfigured &&
       !historyAutoFetchedRef.current &&
-      ota.releaseHistory.length === 0 &&
-      !ota.historyLoading
+      otaHistoryCount === 0 &&
+      !otaHistoryLoading
     ) {
       historyAutoFetchedRef.current = true;
-      void ota.refreshReleaseHistory();
+      void otaRefreshHistory();
     }
 
     return () => window.clearInterval(timer);
-  }, [openGroups.updates, ota]);
+  }, [
+    openGroups.updates,
+    otaManifestConfigured,
+    otaRefreshHistory,
+    otaHistoryCount,
+    otaHistoryLoading,
+  ]);
 
   const toggleGroup = (key: SettingsGroupKey) => {
     setOpenGroups((prev) => ({...prev, [key]: !prev[key]}));
@@ -1341,8 +1356,8 @@ export const MoreScreen: React.FC<{
                           {t(lang, 'ota_history_loading')}
                         </p>
                       ) : ota.historyError && ota.releaseHistory.length === 0 ? (
-                        <p className="text-[11px]" style={{color: 'var(--nw-danger)'}}>
-                          {t(lang, 'ota_history_error')}
+                        <p className="text-[11px] break-words" style={{color: 'var(--nw-danger)'}}>
+                          {`${t(lang, 'ota_history_error')} (${ota.historyError})`}
                         </p>
                       ) : ota.releaseHistory.length === 0 ? (
                         <p className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
@@ -1465,6 +1480,135 @@ export const MoreScreen: React.FC<{
                             );
                           })()}
                         </>
+                      )}
+                    </div>
+
+                    {/* Collapsible Live OTA Diagnostic Log */}
+                    <div
+                      className="pt-3 border-t space-y-2"
+                      style={{borderColor: 'var(--nw-border)'}}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOtaDiagOpen((prev) => !prev)}
+                        className="w-full flex items-center justify-between gap-2 text-[11px] min-h-[34px]"
+                      >
+                        <span className="flex items-center gap-1.5 font-display font-bold" style={{color: 'var(--nw-text)'}}>
+                          <Terminal className="w-3.5 h-3.5" style={{color: 'var(--nw-accent)'}} />
+                          {t(lang, 'ota_diag_title')}
+                          {ota.logs.length > 0 && (
+                            <span className="font-mono-num text-[10px] font-normal" style={{color: 'var(--nw-text-muted)'}}>
+                              ({ota.logs.length})
+                            </span>
+                          )}
+                        </span>
+                        {otaDiagOpen ? (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--nw-text-muted)'}} />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--nw-text-muted)'}} />
+                        )}
+                      </button>
+
+                      {otaDiagOpen && (
+                        <div className="space-y-2">
+                          <div
+                            className="rounded-xl p-2.5 border text-[10px] space-y-1 font-mono-num"
+                            style={{
+                              backgroundColor: 'var(--nw-bg-elevated)',
+                              borderColor: 'var(--nw-border)',
+                              color: 'var(--nw-text-muted)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span>{t(lang, 'ota_diag_bundle_id')}</span>
+                              <span style={{color: 'var(--nw-text)'}}>{ota.diagnostics.bundleId}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span>{t(lang, 'ota_diag_native_ver')}</span>
+                              <span style={{color: 'var(--nw-text)'}}>{ota.diagnostics.nativeVersion}</span>
+                            </div>
+                            <div className="space-y-0.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span>{t(lang, 'ota_diag_manifest_url')}</span>
+                                <span style={{color: 'var(--nw-accent)'}}>
+                                  {ota.diagnostics.manifestSource === 'env'
+                                    ? t(lang, 'ota_diag_source_env')
+                                    : t(lang, 'ota_diag_source_default')}
+                                </span>
+                              </div>
+                              <div className="break-all text-[9px] leading-snug" style={{color: 'var(--nw-text)'}}>
+                                {ota.diagnostics.manifestUrl || '(empty)'}
+                              </div>
+                            </div>
+                            {ota.diagnostics.releasesApiUrl && (
+                              <div className="space-y-0.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>
+                                <div>{t(lang, 'ota_diag_api_url')}</div>
+                                <div className="break-all text-[9px] leading-snug" style={{color: 'var(--nw-text)'}}>
+                                  {ota.diagnostics.releasesApiUrl}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await ota.copyDiagnostics();
+                                engine.pushToast(
+                                  t(lang, ok ? 'ota_diag_copied' : 'ota_diag_copy_fail'),
+                                  ok ? 'heal' : 'danger',
+                                );
+                              }}
+                              className="nw-btn-secondary min-h-[34px] rounded-xl text-[10px] font-semibold flex items-center justify-center gap-1.5"
+                            >
+                              <Copy className="w-3 h-3" />
+                              {t(lang, 'ota_diag_copy')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={ota.logs.length === 0}
+                              onClick={ota.clearLogs}
+                              className="nw-btn-secondary min-h-[34px] rounded-xl text-[10px] font-semibold flex items-center justify-center gap-1.5"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              {t(lang, 'ota_diag_clear')}
+                            </button>
+                          </div>
+
+                          <div
+                            className="nw-scroll max-h-[180px] rounded-xl p-2 border font-mono-num text-[9.5px] leading-relaxed space-y-1"
+                            style={{
+                              backgroundColor: 'var(--nw-bg-elevated)',
+                              borderColor: 'var(--nw-border)',
+                            }}
+                          >
+                            {ota.logs.length === 0 ? (
+                              <div style={{color: 'var(--nw-text-muted)'}}>
+                                {t(lang, 'ota_diag_empty')}
+                              </div>
+                            ) : (
+                              ota.logs
+                                .slice()
+                                .reverse()
+                                .map((entry) => {
+                                  const color =
+                                    entry.level === 'error'
+                                      ? 'var(--nw-danger)'
+                                      : entry.level === 'warn'
+                                        ? 'var(--nw-accent)'
+                                        : 'var(--nw-text-muted)';
+                                  return (
+                                    <div key={entry.id} className="break-words" style={{color}}>
+                                      <span className="opacity-70">{entry.timestamp}</span>{' '}
+                                      <span className="font-semibold">[{entry.tag}]</span>{' '}
+                                      <span>{entry.message}</span>
+                                    </div>
+                                  );
+                                })
+                            )}
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>

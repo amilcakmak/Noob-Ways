@@ -5,20 +5,31 @@ import {
   OTA_MANIFEST_URL,
   OTA_STARTUP_DELAY_MS,
   OTA_STORAGE_KEY_DEFERRED,
+  type OtaBundleDiagnostics,
+  type OtaDiagnosticLog,
   type OtaManifest,
   type OtaReleaseEntry,
   type OtaStatus,
 } from '../ota/otaConfig';
-import {compareVersions, isUpdateAvailable, isUpdateMandatory} from '../ota/otaLogic';
 import {
+  compareVersions,
+  formatDiagnosticReport,
+  isUpdateAvailable,
+  isUpdateMandatory,
+} from '../ota/otaLogic';
+import {
+  addOtaLog,
   applyOtaBundle,
+  clearOtaLogs,
+  createInitialDiagnostics,
   downloadOtaBundle,
-  fetchOtaManifest,
-  fetchOtaReleaseHistory,
-  getActiveBundleVersion,
+  fetchOtaManifestResult,
+  fetchOtaReleaseHistoryResult,
+  getActiveBundleInfo,
   isNativeOtaSupported,
   notifyOtaAppReady,
   readReadyBundleCache,
+  subscribeOtaLogs,
 } from '../ota/otaService';
 
 export interface OtaUpdaterState {
@@ -39,12 +50,16 @@ export interface OtaUpdaterState {
   manifestConfigured: boolean;
   promptVisible: boolean;
   updatingScreenVisible: boolean;
+  diagnostics: OtaBundleDiagnostics;
+  logs: OtaDiagnosticLog[];
   checkForUpdates: (opts?: {manual?: boolean}) => Promise<OtaStatus>;
   refreshReleaseHistory: () => Promise<OtaReleaseEntry[]>;
   selectRelease: (version: string) => void;
   installRelease: (entry: OtaReleaseEntry) => Promise<boolean>;
   applyReadyUpdate: () => Promise<void>;
   deferUpdate: () => void;
+  clearLogs: () => void;
+  copyDiagnostics: () => Promise<boolean>;
   openPreview: () => void;
   closePreview: () => void;
 }
@@ -72,6 +87,10 @@ export function useOtaUpdater(): OtaUpdaterState {
 
   const [status, setStatus] = useState<OtaStatus>('idle');
   const [currentVersion, setCurrentVersion] = useState<string>(OTA_CURRENT_VERSION);
+  const [diagnostics, setDiagnostics] = useState<OtaBundleDiagnostics>(() =>
+    createInitialDiagnostics(),
+  );
+  const [logs, setLogs] = useState<OtaDiagnosticLog[]>([]);
   const [availableRelease, setAvailableRelease] = useState<OtaManifest | null>(null);
   const [releaseHistory, setReleaseHistory] = useState<OtaReleaseEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -88,7 +107,18 @@ export function useOtaUpdater(): OtaUpdaterState {
   const checkingRef = useRef(false);
   const installingRef = useRef(false);
   const historyLoadingRef = useRef(false);
+  const releaseHistoryRef = useRef<OtaReleaseEntry[]>([]);
+  const statusRef = useRef<OtaStatus>('idle');
   const previewTimerRef = useRef<number | null>(null);
+
+  releaseHistoryRef.current = releaseHistory;
+  statusRef.current = status;
+
+  useEffect(() => {
+    return subscribeOtaLogs((nextLogs) => {
+      setLogs(nextLogs);
+    });
+  }, []);
 
   const applyReadyUpdate = useCallback(async () => {
     const bundleId = readyBundleIdRef.current;
@@ -106,30 +136,35 @@ export function useOtaUpdater(): OtaUpdaterState {
   const refreshReleaseHistory = useCallback(async (): Promise<OtaReleaseEntry[]> => {
     if (!manifestConfigured) {
       setReleaseHistory([]);
-      setHistoryError(null);
+      setHistoryError('OTA manifest URL is not configured.');
       return [];
     }
-    if (historyLoadingRef.current) return releaseHistory;
+    if (historyLoadingRef.current) return releaseHistoryRef.current;
     historyLoadingRef.current = true;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
-      const entries = await fetchOtaReleaseHistory(OTA_MANIFEST_URL, undefined, OTA_HISTORY_LIMIT);
-      setReleaseHistory(entries);
+      const res = await fetchOtaReleaseHistoryResult(OTA_MANIFEST_URL, undefined, OTA_HISTORY_LIMIT);
+      setReleaseHistory(res.entries);
       setLastCheckedAt(Date.now());
+      if (res.entries.length === 0 && res.error) {
+        setHistoryError(res.error);
+      }
       setSelectedVersion((prev) => {
-        if (prev && entries.some((e) => e.version === prev)) return prev;
-        return entries[0]?.version ?? null;
+        if (prev && res.entries.some((e) => e.version === prev)) return prev;
+        return res.entries[0]?.version ?? null;
       });
-      return entries;
+      return res.entries;
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : 'Failed to load release history.');
+      const msg = err instanceof Error ? err.message : 'Failed to load release history.';
+      setHistoryError(msg);
+      addOtaLog('error', 'history', msg);
       return [];
     } finally {
       historyLoadingRef.current = false;
       setHistoryLoading(false);
     }
-  }, [manifestConfigured, releaseHistory]);
+  }, [manifestConfigured]);
 
   const selectRelease = useCallback((version: string) => {
     setSelectedVersion(version);
@@ -146,6 +181,7 @@ export function useOtaUpdater(): OtaUpdaterState {
       // Reuse already-downloaded bundle if it matches the selected version exactly
       const cached = readReadyBundleCache();
       if (cached && cached.version === entry.version) {
+        addOtaLog('info', 'install', `Reusing cached bundle v${entry.version} id=${cached.bundleId}`);
         readyBundleIdRef.current = cached.bundleId;
         setProgressPct(100);
         setStatus('applying');
@@ -164,8 +200,9 @@ export function useOtaUpdater(): OtaUpdaterState {
       await applyOtaBundle(downloaded.bundleId);
       return true;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to install selected version.';
       setStatus('error');
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to install selected version.');
+      setErrorMessage(msg);
       return false;
     } finally {
       installingRef.current = false;
@@ -173,30 +210,52 @@ export function useOtaUpdater(): OtaUpdaterState {
   }, [currentVersion, isNativeOta]);
 
   const checkForUpdates = useCallback(async (opts?: {manual?: boolean}): Promise<OtaStatus> => {
-    if (checkingRef.current) return status;
+    if (checkingRef.current) return statusRef.current;
     checkingRef.current = true;
     setErrorMessage(null);
 
     try {
-      const activeVer = await getActiveBundleVersion();
-      setCurrentVersion(activeVer);
+      const diag = await getActiveBundleInfo();
+      setDiagnostics(diag);
+      setCurrentVersion(diag.activeVersion);
+      const activeVer = diag.activeVersion;
 
       if (!manifestConfigured) {
+        const msg = 'OTA manifest URL is not configured.';
+        addOtaLog('error', 'check', msg);
         setLastCheckedAt(Date.now());
-        const nextStatus: OtaStatus = isNativeOta ? 'upToDate' : 'unsupported';
+        setErrorMessage(msg);
+        const nextStatus: OtaStatus = isNativeOta ? 'error' : 'unsupported';
         setStatus(nextStatus);
         return nextStatus;
       }
 
       setStatus('checking');
+      addOtaLog(
+        'info',
+        'check',
+        `Checking (${opts?.manual ? 'manual' : 'auto'}) active=${activeVer} source=${diag.manifestSource}`,
+      );
+
       // Refresh selectable release history alongside checking the latest manifest
-      const [manifest] = await Promise.all([
-        fetchOtaManifest(),
+      const [manifestRes] = await Promise.all([
+        fetchOtaManifestResult(),
         refreshReleaseHistory(),
       ]);
       setLastCheckedAt(Date.now());
 
-      if (!manifest || !isUpdateAvailable(activeVer, manifest)) {
+      if (manifestRes.error || !manifestRes.manifest) {
+        const msg = manifestRes.error || 'Invalid OTA manifest response.';
+        setAvailableRelease(null);
+        setIsForced(false);
+        setErrorMessage(msg);
+        setStatus('error');
+        return 'error';
+      }
+
+      const manifest = manifestRes.manifest;
+      if (!isUpdateAvailable(activeVer, manifest)) {
+        addOtaLog('info', 'check', `Up to date (active=${activeVer}, latest=${manifest.version})`);
         setAvailableRelease(null);
         setIsForced(false);
         setStatus('upToDate');
@@ -204,6 +263,7 @@ export function useOtaUpdater(): OtaUpdaterState {
       }
 
       const mandatory = isUpdateMandatory(activeVer, manifest);
+      addOtaLog('info', 'check', `Update found: ${activeVer} -> ${manifest.version} mandatory=${mandatory}`);
       setAvailableRelease(manifest);
       setIsForced(mandatory);
 
@@ -248,18 +308,28 @@ export function useOtaUpdater(): OtaUpdaterState {
       setStatus('ready');
       return 'ready';
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Update check failed.';
+      addOtaLog('error', 'check', msg);
       setStatus('error');
-      setErrorMessage(err instanceof Error ? err.message : 'Update check failed.');
+      setErrorMessage(msg);
       return 'error';
     } finally {
       checkingRef.current = false;
     }
-  }, [isNativeOta, manifestConfigured, refreshReleaseHistory, status]);
+  }, [isNativeOta, manifestConfigured, refreshReleaseHistory]);
 
   // Confirm app readiness early so Capgo doesn't roll back, then run silent background check
   useEffect(() => {
+    addOtaLog(
+      'info',
+      'init',
+      `native=${isNativeOta} ver=${OTA_CURRENT_VERSION} manifestSource=${diagnostics.manifestSource}`,
+    );
     void notifyOtaAppReady();
-    void getActiveBundleVersion().then((v) => setCurrentVersion(v));
+    void getActiveBundleInfo().then((diag) => {
+      setDiagnostics(diag);
+      setCurrentVersion(diag.activeVersion);
+    });
 
     if (!isNativeOta || !manifestConfigured) return;
 
@@ -304,6 +374,35 @@ export function useOtaUpdater(): OtaUpdaterState {
     writeDeferredVersion(availableRelease.version);
   }, [availableRelease, isForced]);
 
+  const clearLogs = useCallback(() => {
+    clearOtaLogs();
+  }, []);
+
+  const copyDiagnostics = useCallback(async (): Promise<boolean> => {
+    const report = formatDiagnosticReport(diagnostics, logs);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(report);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = report;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  }, [diagnostics, logs]);
+
   const openPreview = useCallback(() => {
     setPreviewMode(true);
   }, []);
@@ -343,12 +442,16 @@ export function useOtaUpdater(): OtaUpdaterState {
     manifestConfigured,
     promptVisible,
     updatingScreenVisible,
+    diagnostics,
+    logs,
     checkForUpdates,
     refreshReleaseHistory,
     selectRelease,
     installRelease,
     applyReadyUpdate,
     deferUpdate,
+    clearLogs,
+    copyDiagnostics,
     openPreview,
     closePreview,
   };
