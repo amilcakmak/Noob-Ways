@@ -139,6 +139,29 @@ describe('AdMob config validation & runtime adapter', () => {
     expect(await blockedProvider.initialize()).toBe(false);
     expect(blockedProvider.getDiagnostics().lastEvent).toBe('consent_blocked:REQUIRED');
     expect(blockedBridge.initialize).not.toHaveBeenCalled();
+
+    // Test mode proceeds when UMP network request throws, while live mode stays blocked.
+    const throwingTestBridge: NativeAdMobBridge = {
+      requestConsentInfo: vi.fn(async () => {
+        throw new Error('Error making request.');
+      }),
+      initialize: vi.fn(async () => {}),
+    };
+    const throwingTestProvider = createAdServiceProvider(SAMPLE_CONFIG, throwingTestBridge);
+    expect(await Promise.all([throwingTestProvider.initialize(), throwingTestProvider.initialize()])).toEqual([true, true]);
+    expect(throwingTestBridge.requestConsentInfo).toHaveBeenCalledTimes(1);
+    expect(throwingTestBridge.initialize).toHaveBeenCalledWith({initializeForTesting: true});
+
+    const throwingLiveBridge: NativeAdMobBridge = {
+      requestConsentInfo: vi.fn(async () => {
+        throw new Error('Error making request.');
+      }),
+      initialize: vi.fn(async () => {}),
+    };
+    const throwingLiveProvider = createAdServiceProvider(LIVE_CONFIG, throwingLiveBridge);
+    expect(await throwingLiveProvider.initialize()).toBe(false);
+    expect(throwingLiveProvider.getDiagnostics().lastEvent).toBe('init_error');
+    expect(throwingLiveBridge.initialize).not.toHaveBeenCalled();
   });
 
   it('enforces App Open cooldown (with force override for debug tests) and Banner placement rules', async () => {

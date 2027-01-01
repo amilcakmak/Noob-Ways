@@ -143,6 +143,7 @@ export function createAdMobController(
   };
 
   let initialized = false;
+  let initPromise: Promise<boolean> | null = null;
   let lastAppOpenAt = 0;
   let bannerVisible = false;
   let lastEvent = 'idle';
@@ -165,34 +166,62 @@ export function createAdMobController(
       return false;
     }
     if (initialized) return true;
-    try {
-      if (bridge.requestConsentInfo) {
-        let consent = await bridge.requestConsentInfo();
-        if (consent.isConsentFormAvailable && consent.status === 'REQUIRED') {
-          if (!bridge.showConsentForm) {
-            record('consent_form_missing');
-            return false;
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      try {
+        if (bridge.requestConsentInfo) {
+          let consent:
+            | {
+                status?: string;
+                isConsentFormAvailable?: boolean;
+                canRequestAds?: boolean;
+              }
+            | undefined;
+          try {
+            consent = await bridge.requestConsentInfo();
+          } catch (consentErr) {
+            if (!config.isTesting) {
+              record('init_error', consentErr);
+              return false;
+            }
+            // In test mode, allow official demo test ads to initialize even if UMP
+            // consent info fails (e.g., no published consent message or emulator error).
+            record('consent_test_fallback', consentErr);
           }
-          consent = await bridge.showConsentForm();
+
+          if (consent) {
+            if (consent.isConsentFormAvailable && consent.status === 'REQUIRED') {
+              if (!bridge.showConsentForm) {
+                record('consent_form_missing');
+                return false;
+              }
+              consent = await bridge.showConsentForm();
+            }
+            const canRequest =
+              consent.canRequestAds === true ||
+              (consent.canRequestAds === undefined && consent.status === 'NOT_REQUIRED');
+            if (!canRequest) {
+              record(`consent_blocked:${consent.status ?? 'unknown'}`);
+              return false;
+            }
+          }
         }
-        const canRequest =
-          consent.canRequestAds === true ||
-          (consent.canRequestAds === undefined && consent.status === 'NOT_REQUIRED');
-        if (!canRequest) {
-          record(`consent_blocked:${consent.status ?? 'unknown'}`);
-          return false;
+        if (typeof bridge.initialize === 'function') {
+          await bridge.initialize({initializeForTesting: config.isTesting});
         }
+        initialized = true;
+        record('initialized');
+        return true;
+      } catch (err) {
+        record('init_error', err);
+        return false;
+      } finally {
+        initPromise = null;
       }
-      if (typeof bridge.initialize === 'function') {
-        await bridge.initialize({initializeForTesting: config.isTesting});
-      }
-      initialized = true;
-      record('initialized');
-      return true;
-    } catch (err) {
-      record('init_error', err);
-      return false;
-    }
+    })();
+
+    return initPromise;
   };
 
   const showPrivacyOptionsForm = async (): Promise<boolean> => {
