@@ -36,7 +36,12 @@ export const AppShell: React.FC = () => {
   const lang = save.settings.language;
   const isQuartz = save.settings.theme === 'quartz';
   const claimableQuests = getClaimableQuestCount(save);
-  const pendingLootCount = save.inventory.pendingLootQueue?.length ?? 0;
+  const pendingQueue = save.inventory.pendingLootQueue ?? [];
+  const showDungeonLootCards = save.settings.showLootCards !== false;
+  const pendingLootCount = showDungeonLootCards
+    ? pendingQueue.length
+    : pendingQueue.filter((e) => e.source !== 'dungeon').length;
+  const visiblePendingCount = pendingLootCount;
   const onboardingOpen = !save.profile.onboardingCompleted;
   const tutorialActive =
     !onboardingOpen &&
@@ -54,7 +59,7 @@ export const AppShell: React.FC = () => {
     !tutorialActive &&
     !offlinePending &&
     !engine.rewardedPrompt;
-  const isLootDeckVisible = canShowLootDeck && pendingLootCount > 0;
+  const isLootDeckVisible = canShowLootDeck && visiblePendingCount > 0;
   const {setLootDeckVisible} = engine;
 
   useEffect(() => {

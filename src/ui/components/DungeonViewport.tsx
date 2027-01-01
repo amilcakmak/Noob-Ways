@@ -22,13 +22,13 @@ import {getUnclaimedMilestoneFloor} from '../../dungeon/dungeonSystem';
 import {getHeroPower} from '../../heroes/heroSystem';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
-import {getPrestigeSpeedOptions} from '../../progression/prestigeSystem';
 import {getClaimableQuestCount} from '../../progression/questSystem';
 import {DungeonSceneController, type ButterflyAnchor, type ProjectedLabel} from '../../rendering/dungeonScene';
 import {HERO_DEFINITIONS} from '../../config/heroes';
 import {BossHudBar} from './BossHudBar';
 import {HeroPortrait} from './HeroPortrait';
 import {Modal} from './Modal';
+import {SpeedControl} from './SpeedControl';
 import {UnitHealthBar} from './UnitHealthBar';
 
 interface FloatText {
@@ -195,7 +195,6 @@ export const DungeonViewport: React.FC<{
   }, [combat.events, save.settings.showDamageNumbers, compactMode]);
 
   const claimableQuests = getClaimableQuestCount(save);
-  const speedOptions = getPrestigeSpeedOptions(save.prestige.level);
   const butterflyFloor = Math.max(1, combat.floor || save.dungeon.currentFloor);
   const offerGoldAmt = floorBaseGold(butterflyFloor) * 14;
   const offerGemsAmt = 35 + Math.floor(butterflyFloor * 0.4);
@@ -513,21 +512,8 @@ export const DungeonViewport: React.FC<{
               </div>
             </div>
 
-            {/* Battle Speed toggle */}
-            <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const idx = speedOptions.indexOf(save.settings.gameSpeed);
-                  const next = speedOptions[(idx + 1) % speedOptions.length];
-                  engine.setSetting('gameSpeed', next);
-                }}
-                className="nw-btn-primary px-2.5 py-1.5 rounded-lg font-mono-num text-xs whitespace-nowrap"
-              >
-                {save.settings.gameSpeed}x
-              </button>
-            </div>
+            {/* Battle Speed control (ON/OFF, 1x-999x slider, unlimited manual input) */}
+            <SpeedControl engine={engine} lang={lang} placement="top" />
           </div>
         )}
       </div>

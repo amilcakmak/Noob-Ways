@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ChevronsUp,
   Coins,
+  EyeOff,
   Lock,
   Sparkles,
 } from 'lucide-react';
@@ -216,7 +217,9 @@ export const LootCardDeckOverlay: React.FC<{
 
   // Visible Auto-Equip review (~1.15s scan + ~0.45s slide = ~1.6s total)
   useEffect(() => {
-    if (!activeEntry || !autoEquipOn) {
+    const hiddenDungeonCard =
+      activeEntry?.source === 'dungeon' && save.settings.showLootCards === false;
+    if (!activeEntry || !autoEquipOn || hiddenDungeonCard) {
       setAutoStatus(null);
       return;
     }
@@ -270,9 +273,10 @@ export const LootCardDeckOverlay: React.FC<{
     return () => {
       clearTimers();
     };
-  }, [activeEntry?.id, autoEquipOn, lang]);
+  }, [activeEntry?.id, activeEntry?.source, autoEquipOn, lang, save.settings.showLootCards]);
 
   if (!activeEntry) return null;
+  if (activeEntry.source === 'dungeon' && save.settings.showLootCards === false) return null;
 
   const item: EquipmentItem = activeEntry.item;
   const hero = save.heroes[selectedHeroId]?.unlocked
@@ -376,14 +380,36 @@ export const LootCardDeckOverlay: React.FC<{
       <div className="w-full max-w-[392px] flex flex-col items-center gap-2">
         {/* Top Angled Crimson Banner */}
         <div className="w-full flex flex-col items-center gap-1">
-          <div className="nw-loot-ribbon px-5 py-1.5 flex items-center justify-center gap-2">
-            <span className="font-display text-[13px] font-black tracking-wider text-white whitespace-nowrap drop-shadow">
-              {t(lang, 'loot_new_gear_found')}
-            </span>
-            {queue.length > 1 && (
-              <span className="font-mono-num text-[10px] font-bold text-white/95 bg-black/30 px-1.5 py-0.5 rounded">
-                1/{queue.length}
+          <div className="w-full flex items-center justify-center gap-2 relative">
+            <div className="nw-loot-ribbon px-5 py-1.5 flex items-center justify-center gap-2">
+              <span className="font-display text-[13px] font-black tracking-wider text-white whitespace-nowrap drop-shadow">
+                {t(lang, 'loot_new_gear_found')}
               </span>
+              {queue.length > 1 && (
+                <span className="font-mono-num text-[10px] font-bold text-white/95 bg-black/30 px-1.5 py-0.5 rounded">
+                  1/{queue.length}
+                </span>
+              )}
+            </div>
+            {activeEntry.source === 'dungeon' && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearTimers();
+                  engine.setSetting('showLootCards', false);
+                }}
+                aria-label={t(lang, 'loot_hide_cards')}
+                title={t(lang, 'loot_hide_cards')}
+                className="absolute right-0 flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition-colors active:scale-95"
+                style={{
+                  backgroundColor: 'rgba(8, 6, 14, 0.88)',
+                  borderColor: 'rgba(255, 255, 255, 0.22)',
+                  color: '#f8fafc',
+                }}
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t(lang, 'loot_hide_cards')}</span>
+              </button>
             )}
           </div>
 

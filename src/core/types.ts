@@ -660,8 +660,11 @@ export interface SettingsState {
   showDamageNumbers: boolean;
   showUnitHealthBars?: boolean;
   showCombatLog: boolean;
-  gameSpeed: 1 | 2 | 3 | 4;
+  gameSpeed: number;
+  gameSpeedEnabled?: boolean;
+  gameSpeedTarget?: number;
   autoEquipFree: boolean;
+  showLootCards?: boolean;
   soundEnabled: boolean;
   musicEnabled: boolean;
 }

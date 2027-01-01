@@ -7,6 +7,7 @@ import {
 } from '../config/balance';
 import {adProvider, type RewardedPlacement} from '../ads/adService';
 import {createCombatState} from '../combat/combatEngine';
+import {isGameSpeedEnabled, sanitizeGameSpeed} from '../core/speed';
 import type {
   CameraMode,
   CombatState,
@@ -19,6 +20,8 @@ import type {
   ThemeId,
 } from '../core/types';
 import {normalizeClanDaily} from '../progression/clanSystem';
+import {flushPendingDungeonLoot} from '../inventory/inventorySystem';
+import {t} from '../localization';
 import {calculateOfflineRewards} from '../progression/offlineSystem';
 import {
   regeneratePvPAttempts,
@@ -288,7 +291,77 @@ export function useGameEngine() {
   });
   // --- ACTIONS ---
   const setSetting = useCallback(<K extends keyof GameSaveData['settings']>(key: K, value: GameSaveData['settings'][K]) => {
-    updateSave((prev) => ({...prev, settings: {...prev.settings, [key]: value}}));
+    updateSave((prev) => {
+      if (key === 'gameSpeed') {
+        const sanitized = sanitizeGameSpeed(value, 1);
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            gameSpeed: sanitized,
+            gameSpeedTarget: sanitized,
+            gameSpeedEnabled: sanitized > 1,
+          },
+        };
+      }
+      if (key === 'showLootCards' && value === false) {
+        const updated: GameSaveData = {
+          ...prev,
+          settings: {...prev.settings, showLootCards: false},
+        };
+        const flushed = flushPendingDungeonLoot(updated);
+        const total = flushed.equipped + flushed.sold + flushed.vaulted;
+        if (total > 0) {
+          const lang = prev.settings.language;
+          const parts: string[] = [];
+          if (flushed.equipped > 0) parts.push(`${flushed.equipped} ${t(lang, 'loot_bg_equipped')}`);
+          if (flushed.sold > 0) parts.push(`${flushed.sold} ${t(lang, 'loot_bg_sold')}`);
+          if (flushed.vaulted > 0) parts.push(`${flushed.vaulted} ${t(lang, 'loot_bg_vaulted')}`);
+          pushToast(`${t(lang, 'loot_bg_summary')}: ${parts.join(', ')}`, 'info');
+        }
+        return flushed.save;
+      }
+      return {...prev, settings: {...prev.settings, [key]: value}};
+    });
+  }, [pushToast, updateSave]);
+
+  const setGameSpeed = useCallback((target: number, enabled?: boolean) => {
+    const cleanTarget = sanitizeGameSpeed(target, 1);
+    updateSave((prev) => {
+      const nextEnabled =
+        typeof enabled === 'boolean'
+          ? enabled
+          : cleanTarget > 1
+            ? true
+            : Boolean(prev.settings.gameSpeedEnabled && cleanTarget > 1);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          gameSpeedTarget: cleanTarget,
+          gameSpeedEnabled: nextEnabled,
+          gameSpeed: nextEnabled ? cleanTarget : 1,
+        },
+      };
+    });
+  }, [updateSave]);
+
+  const toggleGameSpeedEnabled = useCallback(() => {
+    updateSave((prev) => {
+      const currentlyEnabled = isGameSpeedEnabled(prev.settings);
+      const nextEnabled = !currentlyEnabled;
+      const storedTarget = sanitizeGameSpeed(prev.settings.gameSpeedTarget ?? prev.settings.gameSpeed ?? 2, 2);
+      const nextTarget = nextEnabled && storedTarget <= 1 ? 2 : storedTarget;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          gameSpeedEnabled: nextEnabled,
+          gameSpeedTarget: nextTarget,
+          gameSpeed: nextEnabled ? nextTarget : 1,
+        },
+      };
+    });
   }, [updateSave]);
 
   const setLanguage = useCallback((language: Language) => setSetting('language', language), [setSetting]);
@@ -396,6 +469,8 @@ export function useGameEngine() {
     ...saveActions,
     ...debugActions,
     setSetting,
+    setGameSpeed,
+    toggleGameSpeedEnabled,
     setLanguage,
     setTheme,
     setCameraMode,

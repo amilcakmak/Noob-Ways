@@ -14,6 +14,7 @@ import type {
   RuneItem,
   StatBlock,
 } from '../core/types';
+import {addCurrency} from '../economy/economy';
 import {
   compareEquipmentStats,
   getHeroClassEquipmentScore,
@@ -412,4 +413,147 @@ export function filterAndSortInventory(
     }
     return getHeroEquipmentScore(b) - getHeroEquipmentScore(a);
   });
+}
+
+export interface BackgroundLootResult {
+  save: GameSaveData;
+  equipped: number;
+  sold: number;
+  vaulted: number;
+  goldEarned: number;
+}
+
+/**
+ * Processes newly dropped dungeon items silently in the background when
+ * `showLootCards` is false:
+ * - If Auto-Equip is ON: reuses `evaluateAutoLootDecision` (equip / sell / vault).
+ * - If Auto-Equip is OFF: respects Auto-Sell rules (locked/high-rarity protected)
+ *   and moves remaining items straight into inventory vault.
+ */
+export function processDungeonLootItems(
+  save: GameSaveData,
+  incoming: EquipmentItem[],
+): BackgroundLootResult {
+  if (incoming.length === 0) {
+    return {save, equipped: 0, sold: 0, vaulted: 0, goldEarned: 0};
+  }
+
+  let econ = save.economy;
+  let heroes = {...save.heroes};
+  let items = [...save.inventory.items];
+  const existingIds = new Set(items.map((it) => it.id));
+  const autoEquipOn = Boolean(save.settings.autoEquipFree);
+
+  let equipped = 0;
+  let sold = 0;
+  let vaulted = 0;
+  let goldEarned = 0;
+
+  for (const item of incoming) {
+    if (existingIds.has(item.id)) continue;
+
+    const workingSave: GameSaveData = {
+      ...save,
+      economy: econ,
+      heroes,
+      inventory: {
+        ...save.inventory,
+        items,
+      },
+    };
+
+    if (autoEquipOn) {
+      const decision = evaluateAutoLootDecision(item, workingSave);
+      if (decision.action === 'equip' && heroes[decision.heroId]?.unlocked) {
+        existingIds.add(item.id);
+        items = [...items, item];
+        const nextHeroes = {...heroes};
+        for (const hid of HERO_IDS) {
+          if (nextHeroes[hid].equipment[item.slot] === item.id) {
+            nextHeroes[hid] = {
+              ...nextHeroes[hid],
+              equipment: {...nextHeroes[hid].equipment, [item.slot]: null},
+            };
+          }
+        }
+        nextHeroes[decision.heroId] = {
+          ...nextHeroes[decision.heroId],
+          equipment: {...nextHeroes[decision.heroId].equipment, [item.slot]: item.id},
+        };
+        heroes = nextHeroes;
+        equipped += 1;
+        continue;
+      }
+      if (decision.action === 'sell') {
+        const value = Math.max(0, Math.floor(item.sellValue));
+        econ = addCurrency(econ, 'gold', value, 'bg_auto_sell');
+        sold += 1;
+        goldEarned += value;
+        continue;
+      }
+      existingIds.add(item.id);
+      items = [...items, item];
+      vaulted += 1;
+      continue;
+    }
+
+    if (shouldAutoSellItem(item, workingSave.inventory)) {
+      const value = Math.max(0, Math.floor(item.sellValue));
+      econ = addCurrency(econ, 'gold', value, 'bg_auto_sell');
+      sold += 1;
+      goldEarned += value;
+      continue;
+    }
+
+    existingIds.add(item.id);
+    items = [...items, item];
+    vaulted += 1;
+  }
+
+  return {
+    save: {
+      ...save,
+      economy: econ,
+      heroes,
+      inventory: {
+        ...save.inventory,
+        items,
+      },
+    },
+    equipped,
+    sold,
+    vaulted,
+    goldEarned,
+  };
+}
+
+/**
+ * Flushes all queued `source === 'dungeon'` loot cards in the background while
+ * leaving PvP (and any other non-dungeon) queued cards untouched.
+ */
+export function flushPendingDungeonLoot(save: GameSaveData): BackgroundLootResult {
+  const queue = save.inventory.pendingLootQueue ?? [];
+  if (queue.length === 0) {
+    return {save, equipped: 0, sold: 0, vaulted: 0, goldEarned: 0};
+  }
+  const dungeonItems: EquipmentItem[] = [];
+  const keepQueue: PendingLootEntry[] = [];
+  for (const entry of queue) {
+    if (entry.source === 'dungeon') {
+      dungeonItems.push(entry.item);
+    } else {
+      keepQueue.push(entry);
+    }
+  }
+  if (dungeonItems.length === 0) {
+    return {save, equipped: 0, sold: 0, vaulted: 0, goldEarned: 0};
+  }
+  const baseSave: GameSaveData = {
+    ...save,
+    inventory: {
+      ...save.inventory,
+      pendingLootQueue: keepQueue,
+    },
+  };
+  return processDungeonLootItems(baseSave, dungeonItems);
 }

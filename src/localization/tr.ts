@@ -717,4 +717,19 @@ export const TR: Record<string, string> = {
   auth_google_btn: 'Google ile Devam Et',
   auth_guest_btn: 'Misafir Girişi ile Başla',
   auth_email_toggle: 'E-posta ile Giriş / Kayıt Ol',
+  // Advanced Game Speed Control
+  speed_title: 'Oyun Hızı',
+  speed_active: 'Açık',
+  speed_paused_1x: 'Kapalı (1x)',
+  speed_input_label: 'Özel hız çarpanı',
+  speed_slider_hint: '1x – 999x (elle sınırsız)',
+  speed_apply: 'Uygula',
+  // Dungeon Loot Card Visibility
+  set_show_loot_cards: 'Zindan Kartlarını Göster',
+  set_show_loot_cards_desc: 'Kapalıyken kartlar ekranda çıkmaz, savaş durmaz ve eşyalar arka planda kurallara göre kuşanılır, satılır veya kasaya eklenir. PvP ödül kartları etkilenmez.',
+  loot_hide_cards: 'Kartları Gizle',
+  loot_bg_summary: 'Arka planda işlendi',
+  loot_bg_equipped: 'kuşanıldı',
+  loot_bg_sold: 'satıldı',
+  loot_bg_vaulted: 'kasada',
 };

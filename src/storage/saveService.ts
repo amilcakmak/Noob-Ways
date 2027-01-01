@@ -1,5 +1,6 @@
 import {PET_DEFINITIONS} from '../config/pets';
 import {createInitialAdState} from '../ads/adService';
+import {sanitizeGameSpeed} from '../core/speed';
 import type {GameSaveData, PetState} from '../core/types';
 import {computeChecksum, deepClone} from '../core/utils';
 import {createInitialDungeonProgress} from '../dungeon/dungeonSystem';
@@ -63,7 +64,10 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
       showUnitHealthBars: true,
       showCombatLog: true,
       gameSpeed: 1,
+      gameSpeedEnabled: false,
+      gameSpeedTarget: 2,
       autoEquipFree: false,
+      showLootCards: true,
       soundEnabled: false,
       musicEnabled: false,
     },
@@ -143,6 +147,19 @@ export function migrateSave(raw: unknown, now = Date.now()): GameSaveData {
         mergedSettings.cameraZoom = 1.65;
         mergedSettings.cameraDefaultV2Applied = true;
       }
+      const migratedTarget = sanitizeGameSpeed(
+        src.settings?.gameSpeedTarget ?? src.settings?.gameSpeed ?? 1,
+        1,
+      );
+      const migratedEnabled =
+        typeof src.settings?.gameSpeedEnabled === 'boolean'
+          ? src.settings.gameSpeedEnabled
+          : migratedTarget > 1;
+      mergedSettings.gameSpeedTarget = Math.max(1, migratedTarget);
+      mergedSettings.gameSpeedEnabled = migratedEnabled;
+      mergedSettings.gameSpeed = migratedEnabled ? migratedTarget : 1;
+      mergedSettings.showLootCards =
+        typeof src.settings?.showLootCards === 'boolean' ? src.settings.showLootCards : true;
       return mergedSettings;
     })(),
     economy: {

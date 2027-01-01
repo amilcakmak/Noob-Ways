@@ -717,4 +717,19 @@ export const EN: Record<string, string> = {
   auth_google_btn: 'Continue with Google',
   auth_guest_btn: 'Play as Guest',
   auth_email_toggle: 'Sign In / Sign Up with Email',
+  // Advanced Game Speed Control
+  speed_title: 'Game Speed',
+  speed_active: 'On',
+  speed_paused_1x: 'Off (1x)',
+  speed_input_label: 'Custom speed multiplier',
+  speed_slider_hint: '1x – 999x (unlimited manual)',
+  speed_apply: 'Apply',
+  // Dungeon Loot Card Visibility
+  set_show_loot_cards: 'Show Dungeon Loot Cards',
+  set_show_loot_cards_desc: 'When off, dungeon loot cards stay hidden, combat never pauses, and drops are silently equipped, sold, or moved to vault per your rules. PvP chest cards stay visible.',
+  loot_hide_cards: 'Hide Cards',
+  loot_bg_summary: 'Processed in background',
+  loot_bg_equipped: 'equipped',
+  loot_bg_sold: 'sold',
+  loot_bg_vaulted: 'vaulted',
 };

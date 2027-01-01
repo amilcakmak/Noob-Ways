@@ -16,7 +16,6 @@ import type {CameraMode, PvPRewardCard} from '../../core/types';
 import {formatCompact, formatHpValue} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
-import {getPrestigeSpeedOptions} from '../../progression/prestigeSystem';
 import {getPvPStageDef} from '../../progression/pvpAdventure';
 import type {ProjectedLabel} from '../../rendering/dungeonScene';
 import {PvPSceneController} from '../../rendering/pvpScene';
@@ -24,6 +23,7 @@ import {RARITY_COLORS} from '../../themes';
 import {BossHudBar} from './BossHudBar';
 import {HeroPortrait} from './HeroPortrait';
 import {Modal} from './Modal';
+import {SpeedControl} from './SpeedControl';
 import {UnitHealthBar} from './UnitHealthBar';
 
 interface FloatText {
@@ -195,7 +195,6 @@ export const PvPWorldOverlay: React.FC<{engine: ReturnType<typeof useGameEngine>
 
   const stageDef = getPvPStageDef(adv.stage);
   const isBossStage = stageDef.isBossStage;
-  const speedOptions = getPrestigeSpeedOptions(save.prestige.level);
   const camModes: CameraMode[] = ['auto', 'first_person', 'third_person', 'isometric'];
   const nextCamMode = () => {
     const idx = camModes.indexOf(save.settings.cameraMode);
@@ -344,17 +343,7 @@ export const PvPWorldOverlay: React.FC<{engine: ReturnType<typeof useGameEngine>
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = speedOptions.indexOf(save.settings.gameSpeed);
-                  const next = speedOptions[(idx + 1) % speedOptions.length];
-                  engine.setSetting('gameSpeed', next);
-                }}
-                className="nw-btn-primary px-2.5 py-1.5 rounded-lg font-mono-num text-xs pointer-events-auto"
-              >
-                {save.settings.gameSpeed}x
-              </button>
+              <SpeedControl engine={engine} lang={lang} placement="top" />
             </div>
           )}
 

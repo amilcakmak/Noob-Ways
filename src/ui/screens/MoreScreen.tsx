@@ -531,6 +531,12 @@ export const MoreScreen: React.FC<{
                 </span>
               </div>
               <div className="flex items-center justify-between">
+                <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'set_show_loot_cards')}</span>
+                <span className="font-mono-num font-bold">
+                  {t(lang, save.settings.showLootCards !== false ? 'on' : 'off')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
                 <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'set_auto_sell')}</span>
                 <span className="font-mono-num font-bold">
                   {t(lang, autoSellEnabled ? 'on' : 'off')}
@@ -912,7 +918,7 @@ export const MoreScreen: React.FC<{
                     'loot',
                     SlidersHorizontal,
                     t(lang, 'hub_set_loot'),
-                    `${t(lang, 'set_auto_equip')}: ${t(lang, save.settings.autoEquipFree ? 'on' : 'off')} · ${t(lang, 'set_auto_sell')}: ${t(lang, autoSellEnabled ? 'on' : 'off')}`,
+                    `${t(lang, 'set_auto_equip')}: ${t(lang, save.settings.autoEquipFree ? 'on' : 'off')} · ${t(lang, 'set_show_loot_cards')}: ${t(lang, save.settings.showLootCards !== false ? 'on' : 'off')} · ${t(lang, 'set_auto_sell')}: ${t(lang, autoSellEnabled ? 'on' : 'off')}`,
                   )}
                   {openGroups.loot && (
                     <div
@@ -934,6 +940,24 @@ export const MoreScreen: React.FC<{
                         </label>
                         <p className="text-[11px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
                           {t(lang, 'set_auto_equip_desc')}
+                        </p>
+                      </div>
+
+                      {/* Zindan Ganimet Kartlarını Göster / Gizle */}
+                      <div className="pt-2.5 border-t space-y-1" style={{borderColor: 'var(--nw-border)'}}>
+                        <label className="flex items-center justify-between gap-3 cursor-pointer min-h-[40px]">
+                          <span className="font-display text-xs font-bold">
+                            {t(lang, 'set_show_loot_cards')}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={save.settings.showLootCards !== false}
+                            onChange={(e) => engine.setSetting('showLootCards', e.target.checked)}
+                            className="w-4 h-4 accent-yellow-500 shrink-0"
+                          />
+                        </label>
+                        <p className="text-[11px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
+                          {t(lang, 'set_show_loot_cards_desc')}
                         </p>
                       </div>
 
