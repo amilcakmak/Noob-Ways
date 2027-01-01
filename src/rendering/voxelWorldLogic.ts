@@ -463,3 +463,34 @@ export function isMultiCraterComplete(craters: readonly InfectionCrater[]): bool
   }
   return true;
 }
+
+/** Returns the shortest signed angular delta from `from` to `to` in [-PI, PI]. */
+export function shortestAngleDelta(from: number, to: number): number {
+  let delta = (to - from) % (Math.PI * 2);
+  if (delta > Math.PI) delta -= Math.PI * 2;
+  if (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+/** Frame-rate independent shortest-arc yaw interpolation. */
+export function lerpAngle(from: number, to: number, alpha: number): number {
+  return from + shortestAngleDelta(from, to) * alpha;
+}
+
+/**
+ * Determines whether the recycled instanced terrain buffer needs to be rewritten.
+ * Avoids rebuilding ~2,000 instance matrices every frame when the party is standing
+ * still in combat and no biome infection wave is active.
+ */
+export function shouldRebuildTerrain(
+  currentStartZ: number,
+  lastStartZ: number | null,
+  hasActiveTransition: boolean,
+  forceDirty: boolean,
+): boolean {
+  if (forceDirty) return true;
+  if (lastStartZ === null) return true;
+  if (currentStartZ !== lastStartZ) return true;
+  return hasActiveTransition;
+}
+

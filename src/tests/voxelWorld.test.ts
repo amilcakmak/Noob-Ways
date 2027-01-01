@@ -7,8 +7,11 @@ import {
   computeObstacleAvoidance,
   generateObstaclesForBand,
   isMultiCraterComplete,
+  lerpAngle,
   nextWorldBiomeIndex,
   sampleMultiCraterInfection,
+  shortestAngleDelta,
+  shouldRebuildTerrain,
   valleyCenterX,
   voxelGroundHeightAt,
   type InfectionCrater,
@@ -110,3 +113,22 @@ describe('Multi-origin sky-impact infection wave math', () => {
     expect(sampleMultiCraterInfection(0, -12, craters).infected).toBe(true);
   });
 });
+
+describe('Steering angle wrapping and terrain dirty optimization', () => {
+  it('interpolates yaw along the shortest angular arc across the +/-PI boundary', () => {
+    const delta = shortestAngleDelta(Math.PI - 0.1, -Math.PI + 0.1);
+    expect(delta).toBeCloseTo(0.2, 5);
+
+    const mid = lerpAngle(Math.PI - 0.1, -Math.PI + 0.1, 0.5);
+    expect(mid).toBeCloseTo(Math.PI, 5);
+  });
+
+  it('skips redundant terrain rebuilds when standing still with no active biome wave', () => {
+    expect(shouldRebuildTerrain(-44, null, false, false)).toBe(true);
+    expect(shouldRebuildTerrain(-44, -44, false, false)).toBe(false);
+    expect(shouldRebuildTerrain(-45, -44, false, false)).toBe(true);
+    expect(shouldRebuildTerrain(-44, -44, true, false)).toBe(true);
+    expect(shouldRebuildTerrain(-44, -44, false, true)).toBe(true);
+  });
+});
+

@@ -15,8 +15,10 @@ import {
   generateObstaclesForBand,
   hash2d,
   isMultiCraterComplete,
+  lerpAngle,
   nextWorldBiomeIndex,
   sampleMultiCraterInfection,
+  shouldRebuildTerrain,
   valleyCenterX,
   voxelGroundHeightAt,
   type InfectionCrater,
@@ -54,7 +56,18 @@ const _camDesired = new THREE.Vector3();
 const _camLookDesired = new THREE.Vector3();
 const _camLookCur = new THREE.Vector3();
 const _proj = new THREE.Vector3();
+const _dir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _rockTarget = new THREE.Color();
+const _capTarget = new THREE.Color();
+const _wallTarget = new THREE.Color();
+const _wallAccTarget = new THREE.Color();
+const _prop1Target = new THREE.Color();
+const _prop2Target = new THREE.Color();
+const _waterTarget = new THREE.Color();
+const _lavaTarget = new THREE.Color();
+const _lavaGlowTarget = new THREE.Color();
+const _deepTarget = new THREE.Color();
 
 function detectSoftwareGl(): boolean {
   try {
@@ -167,30 +180,17 @@ function createLavaTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createRadialShadowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-  grad.addColorStop(0, 'rgba(0,0,0,0.48)');
-  grad.addColorStop(0.6, 'rgba(0,0,0,0.18)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 interface LandmarkEntry {
   bandIndex: number;
   group: THREE.Group;
   obstacles: VoxelObstacle[];
   lavaMats: THREE.MeshStandardMaterial[];
   waterfallMats: THREE.MeshStandardMaterial[];
+  foamMats: THREE.MeshBasicMaterial[];
   rockMats: THREE.MeshStandardMaterial[];
   capMats: THREE.MeshStandardMaterial[];
+  wallMats: THREE.MeshStandardMaterial[];
+  wallAccMats: THREE.MeshStandardMaterial[];
   propPrimaryMats: THREE.MeshStandardMaterial[];
   propSecondaryMats: THREE.MeshStandardMaterial[];
 }
@@ -365,6 +365,12 @@ export class VoxelDungeonSceneController {
   private cameraZoom = 1.2;
   private paused = false;
 
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private lastTerrainStartZ: number | null = null;
+  private terrainDirty = true;
+  private hasHydratedFloor = false;
+  private hasSnappedCamera = false;
+
   // Biome & sky-impact infection state
   private activeBiomeIdx = 0;
   private targetBiomeIdx: number | null = null;
@@ -373,6 +379,18 @@ export class VoxelDungeonSceneController {
   private shockwaves: ShockwaveRing[] = [];
   private camShake = 0;
   private biomeShiftTimer = 0;
+  private curBiomeColors = {
+    rock: new THREE.Color(),
+    cap: new THREE.Color(),
+    wall: new THREE.Color(),
+    wallAcc: new THREE.Color(),
+    prop1: new THREE.Color(),
+    prop2: new THREE.Color(),
+    water: new THREE.Color(),
+    lava: new THREE.Color(),
+    lavaGlow: new THREE.Color(),
+    deep: new THREE.Color(),
+  };
 
   // Rewarded ad butterfly
   private butterfly: VoxelButterfly;
@@ -432,14 +450,17 @@ export class VoxelDungeonSceneController {
 
     this.scene = new THREE.Scene();
     const initBiome = VOXEL_WORLD_BIOMES[this.activeBiomeIdx];
+    this.syncCurBiomeColors(initBiome);
     _skyCur.setHex(initBiome.skyColor);
     _fogCur.setHex(initBiome.fogColor);
     this.scene.background = _skyCur.clone();
-    this.scene.fog = new THREE.FogExp2(initBiome.fogColor, 0.023);
+    this.scene.fog = new THREE.FogExp2(initBiome.fogColor, this.currentTheme === 'quartz' ? 0.019 : 0.023);
+    this.renderer.toneMappingExposure = this.currentTheme === 'quartz' ? 1.18 : 1.08;
 
     // Mandatory RoomEnvironment reflections so metal armor & crystals shine
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envTarget.texture;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(48, w / h, 0.5, 130);
@@ -595,7 +616,11 @@ export class VoxelDungeonSceneController {
   }
 
   setTheme(theme: ThemeId) {
+    if (this.currentTheme === theme) return;
     this.currentTheme = theme;
+    this.renderer.toneMappingExposure = theme === 'quartz' ? 1.18 : 1.08;
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.density = theme === 'quartz' ? 0.019 : 0.023;
   }
 
   setCameraConfig(mode: CameraMode, autoTransition: boolean, zoom: number) {
@@ -668,7 +693,7 @@ export class VoxelDungeonSceneController {
         x: tx,
         z: tz,
         radius: 0,
-        maxRadius: 36,
+        maxRadius: 56,
         seedOffset: idx * 2.1 + Math.random() * 1.8,
         active: false,
       });
@@ -727,6 +752,10 @@ export class VoxelDungeonSceneController {
       const start = new THREE.Vector3(tx + startOffsetX, ty + startOffsetY, tz + startOffsetZ);
       const target = new THREE.Vector3(tx, ty + 0.15, tz);
       group.position.copy(start);
+      // Align local +Y (tail axis) toward start so nose always points straight along travel vector
+      _dir.subVectors(start, target).normalize();
+      _quat.setFromUnitVectors(_up, _dir);
+      group.quaternion.copy(_quat);
       group.visible = false;
       this.fxGroup.add(group);
 
@@ -743,6 +772,7 @@ export class VoxelDungeonSceneController {
         biome,
       });
     });
+    this.terrainDirty = true;
   }
 
   private clearProjectiles() {
@@ -799,15 +829,25 @@ export class VoxelDungeonSceneController {
 
   syncCombat(combat: CombatState) {
     this.latestCombat = combat;
-    const floorChanged = combat.floor !== this.currentFloor;
-    if (floorChanged) {
+    const desiredBiome = biomeIndexForFloor(combat.floor);
+
+    if (!this.hasHydratedFloor) {
+      this.hasHydratedFloor = true;
+      this.currentFloor = combat.floor;
+      this.activeBiomeIdx = desiredBiome;
+      this.applyBiomeImmediate(VOXEL_WORLD_BIOMES[desiredBiome]);
+      this.terrainDirty = true;
+      if (!this.hasSnappedCamera) {
+        this.hasSnappedCamera = true;
+        this.snapCameraToParty(combat);
+      }
+    } else if (combat.floor !== this.currentFloor) {
       this.currentFloor = combat.floor;
       this.vfx.reset();
       this.attackLunge.clear();
       this.hitFlash.clear();
 
       // Trigger dramatic sky-impact infection transition whenever floor enters a new biome band!
-      const desiredBiome = biomeIndexForFloor(combat.floor);
       if (desiredBiome !== this.activeBiomeIdx && desiredBiome !== this.targetBiomeIdx) {
         this.startBiomeTransition(desiredBiome);
       }
@@ -923,38 +963,50 @@ export class VoxelDungeonSceneController {
     const biome = VOXEL_WORLD_BIOMES[this.activeBiomeIdx];
     const lavaMats: THREE.MeshStandardMaterial[] = [];
     const waterfallMats: THREE.MeshStandardMaterial[] = [];
+    const foamMats: THREE.MeshBasicMaterial[] = [];
     const rockMats: THREE.MeshStandardMaterial[] = [];
     const capMats: THREE.MeshStandardMaterial[] = [];
+    const wallMats: THREE.MeshStandardMaterial[] = [];
+    const wallAccMats: THREE.MeshStandardMaterial[] = [];
     const propPrimaryMats: THREE.MeshStandardMaterial[] = [];
     const propSecondaryMats: THREE.MeshStandardMaterial[] = [];
 
-    const makeMat = (hex: number, rough = 0.88, metal = 0.05) =>
+    const makeMat = (color: THREE.Color, rough = 0.88, metal = 0.05) =>
       new THREE.MeshStandardMaterial({
-        color: hex,
+        color: color.clone(),
         map: this.blockTex,
         roughness: rough,
         metalness: metal,
         flatShading: true,
       });
 
-    const rockMat = makeMat(biome.mountainColor, 0.92, 0.04);
-    const capMat = makeMat(biome.mountainCap, 0.82, 0.05);
-    const wallMat = makeMat(biome.wallColor, 0.88, 0.08);
-    const wallAccMat = makeMat(biome.wallAccent, 0.72, 0.14);
-    rockMats.push(rockMat, wallMat);
-    capMats.push(capMat, wallAccMat);
+    const rockMat = makeMat(this.curBiomeColors.rock, 0.92, 0.04);
+    const capMat = makeMat(this.curBiomeColors.cap, 0.8, 0.06);
+    const wallMat = makeMat(this.curBiomeColors.wall, 0.88, 0.08);
+    const wallAccMat = makeMat(this.curBiomeColors.wallAcc, 0.72, 0.14);
+    rockMats.push(rockMat);
+    capMats.push(capMat);
+    wallMats.push(wallMat);
+    wallAccMats.push(wallAccMat);
 
     for (const o of obstacles) {
       const baseY = voxelGroundHeightAt(o.x, o.z);
       if (o.type === 'mountain') {
         const layers = 3;
         for (let l = 0; l < layers; l++) {
-          const w = o.halfW * 2 - l * 1.45;
-          const d = o.halfD * 2 - l * 1.45;
+          const w = o.halfW * 2 - l * 1.4;
+          const d = o.halfD * 2 - l * 1.4;
           const lh = o.height / layers;
-          const mesh = new THREE.Mesh(this.unitBoxGeo, l === layers - 1 ? capMat : rockMat);
-          mesh.scale.set(w, lh + 0.12, d);
-          mesh.position.set(o.x + (l % 2 === 0 ? 0.15 : -0.15), baseY + l * lh + lh * 0.5 - 0.15, o.z);
+          const isBase = l === 0;
+          const isCap = l === layers - 1;
+          const mesh = new THREE.Mesh(this.unitBoxGeo, isCap ? capMat : rockMat);
+          const extraDepth = isBase ? 0.85 : 0.14;
+          mesh.scale.set(w, lh + extraDepth, d);
+          mesh.position.set(
+            o.x + (l % 2 === 0 ? 0.16 : -0.16),
+            baseY + l * lh + lh * 0.5 - (isBase ? 0.45 : 0.1),
+            o.z,
+          );
           mesh.castShadow = !this.isSoftwareGl;
           mesh.receiveShadow = true;
           group.add(mesh);
@@ -965,24 +1017,31 @@ export class VoxelDungeonSceneController {
           const bx = o.x + (b - (blocks - 1) / 2) * 1.15;
           const bh = o.height * (0.72 + hash2d(b, bandIndex) * 0.48);
           const m = new THREE.Mesh(this.unitBoxGeo, b % 2 === 0 ? wallMat : wallAccMat);
-          m.scale.set(1.08, bh, 1.18);
-          m.position.set(bx, baseY + bh * 0.5 - 0.15, o.z);
+          m.scale.set(1.08, bh + 0.6, 1.18);
+          m.position.set(bx, baseY + bh * 0.5 - 0.35, o.z);
           m.castShadow = !this.isSoftwareGl;
           m.receiveShadow = true;
           group.add(m);
         }
       } else if (o.type === 'lava_pool') {
-        const rimMat = makeMat(0x281e24, 0.9, 0.15);
+        const rimMat = new THREE.MeshStandardMaterial({
+          color: 0x261c22,
+          map: this.blockTex,
+          roughness: 0.9,
+          metalness: 0.16,
+          flatShading: true,
+        });
         rockMats.push(rimMat);
+        // Deep recessed rim so lava pool sits flush even across terraced steps
         const rim = new THREE.Mesh(this.unitBoxGeo, rimMat);
-        rim.scale.set(o.radius * 2.05, 0.36, o.radius * 2.05);
-        rim.position.set(o.x, baseY + 0.02, o.z);
+        rim.scale.set(o.radius * 2.08, 0.92, o.radius * 2.08);
+        rim.position.set(o.x, baseY - 0.3, o.z);
         rim.receiveShadow = true;
         group.add(rim);
 
         const lavaMat = new THREE.MeshStandardMaterial({
-          color: biome.hazardTop,
-          emissive: biome.hazardGlow,
+          color: this.curBiomeColors.lava.clone(),
+          emissive: this.curBiomeColors.lavaGlow.clone(),
           emissiveIntensity: 1.05,
           map: this.lavaTex,
           roughness: 0.38,
@@ -990,49 +1049,62 @@ export class VoxelDungeonSceneController {
         });
         lavaMats.push(lavaMat);
         const core = new THREE.Mesh(this.unitBoxGeo, lavaMat);
-        core.scale.set(o.radius * 1.68, 0.22, o.radius * 1.68);
+        core.scale.set(o.radius * 1.72, 0.24, o.radius * 1.72);
         core.position.set(o.x, baseY + 0.14, o.z);
         group.add(core);
       } else {
-        // Tall cliff ridge + scrolling animated cyan-white waterfall + basin pool
+        // Tall grounded cliff ridge + scrolling cyan-white waterfall + basin pool + foam splash
         const cliff = new THREE.Mesh(this.unitBoxGeo, rockMat);
-        cliff.scale.set(o.halfW * 1.9, o.height, o.halfD * 1.45);
-        cliff.position.set(o.x + o.side * 0.75, baseY + o.height * 0.5 - 0.25, o.z);
+        cliff.scale.set(o.halfW * 1.9, o.height + 0.85, o.halfD * 1.45);
+        cliff.position.set(o.x + o.side * 0.75, baseY + o.height * 0.5 - 0.45, o.z);
         cliff.castShadow = !this.isSoftwareGl;
         cliff.receiveShadow = true;
         group.add(cliff);
 
         const cap = new THREE.Mesh(this.unitBoxGeo, capMat);
         cap.scale.set(o.halfW * 1.98, 0.52, o.halfD * 1.52);
-        cap.position.set(o.x + o.side * 0.75, baseY + o.height - 0.05, o.z);
+        cap.position.set(o.x + o.side * 0.75, baseY + o.height - 0.02, o.z);
         group.add(cap);
 
         const wMat = new THREE.MeshStandardMaterial({
-          color: biome.waterTop,
-          emissive: biome.waterTop,
-          emissiveIntensity: 0.32,
+          color: this.curBiomeColors.water.clone(),
+          emissive: this.curBiomeColors.water.clone(),
+          emissiveIntensity: 0.34,
           map: this.waterTex,
           transparent: true,
           opacity: 0.88,
-          roughness: 0.18,
+          roughness: 0.16,
           metalness: 0.05,
         });
         waterfallMats.push(wMat);
         const fall = new THREE.Mesh(this.unitBoxGeo, wMat);
-        fall.scale.set(0.35, o.height - 0.2, 2.25);
-        fall.position.set(o.x - o.side * 1.38, baseY + (o.height - 0.2) * 0.5, o.z);
+        fall.scale.set(0.36, o.height - 0.15, 2.28);
+        fall.position.set(o.x - o.side * 1.38, baseY + (o.height - 0.15) * 0.5, o.z);
         group.add(fall);
 
         const pool = new THREE.Mesh(this.unitBoxGeo, wMat);
-        pool.scale.set(3.2, 0.22, 3.6);
-        pool.position.set(o.x - o.side * 2.15, baseY + 0.08, o.z);
+        pool.scale.set(3.3, 0.65, 3.7);
+        pool.position.set(o.x - o.side * 2.15, baseY - 0.18, o.z);
         group.add(pool);
+
+        // Translucent splash foam strip at the base of the cascade
+        const fMat = new THREE.MeshBasicMaterial({
+          color: biome.waterFoam,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+        foamMats.push(fMat);
+        const foam = new THREE.Mesh(this.unitBoxGeo, fMat);
+        foam.scale.set(1.05, 0.24, 2.55);
+        foam.position.set(o.x - o.side * 1.62, baseY + 0.19, o.z);
+        group.add(foam);
       }
     }
 
     // Add 3 scenic voxel trees/crystals along outer valley edges (zero path blockage)
-    const p1Mat = makeMat(biome.propPrimary, 0.9, 0.02);
-    const p2Mat = makeMat(biome.propSecondary, 0.78, 0.08);
+    const p1Mat = makeMat(this.curBiomeColors.prop1, 0.9, 0.02);
+    const p2Mat = makeMat(this.curBiomeColors.prop2, 0.76, 0.08);
     propPrimaryMats.push(p1Mat);
     propSecondaryMats.push(p2Mat);
     for (let t = 0; t < 3; t++) {
@@ -1041,17 +1113,31 @@ export class VoxelDungeonSceneController {
       const tz = bandIndex * WORLD_BAND_LENGTH + (r - 0.5) * 9.0;
       const tx = Math.max(-16, Math.min(16, valleyCenterX(tz) + side * (9.5 + r * 5.2)));
       const ty = voxelGroundHeightAt(tx, tz);
+      const trunkH = 1.9 + r * 0.8;
       const trunk = new THREE.Mesh(this.unitBoxGeo, p1Mat);
-      trunk.scale.set(0.55, 1.8 + r * 0.8, 0.55);
-      trunk.position.set(tx, ty + 0.85, tz);
+      trunk.scale.set(0.55, trunkH, 0.55);
+      trunk.position.set(tx, ty + trunkH * 0.5 - 0.2, tz);
       const crown = new THREE.Mesh(this.unitBoxGeo, p2Mat);
-      crown.scale.set(1.8 + r * 0.7, 1.45, 1.8 + r * 0.7);
-      crown.position.set(tx, ty + 2.3 + r * 0.6, tz);
+      crown.scale.set(1.85 + r * 0.7, 1.48, 1.85 + r * 0.7);
+      crown.position.set(tx, ty + trunkH + 0.42, tz);
       crown.castShadow = !this.isSoftwareGl;
       group.add(trunk, crown);
     }
 
-    return {bandIndex, group, obstacles, lavaMats, waterfallMats, rockMats, capMats, propPrimaryMats, propSecondaryMats};
+    return {
+      bandIndex,
+      group,
+      obstacles,
+      lavaMats,
+      waterfallMats,
+      foamMats,
+      rockMats,
+      capMats,
+      wallMats,
+      wallAccMats,
+      propPrimaryMats,
+      propSecondaryMats,
+    };
   }
 
   private syncLandmarks() {
@@ -1066,8 +1152,11 @@ export class VoxelDungeonSceneController {
         for (const m of [
           ...entry.lavaMats,
           ...entry.waterfallMats,
+          ...entry.foamMats,
           ...entry.rockMats,
           ...entry.capMats,
+          ...entry.wallMats,
+          ...entry.wallAccMats,
           ...entry.propPrimaryMats,
           ...entry.propSecondaryMats,
         ]) {
@@ -1149,6 +1238,8 @@ export class VoxelDungeonSceneController {
       }
     }
 
+    this.lastTerrainStartZ = startZ;
+    this.terrainDirty = false;
     this.groundCapMesh.instanceMatrix.needsUpdate = true;
     this.groundSubMesh.instanceMatrix.needsUpdate = true;
     if (this.groundCapMesh.instanceColor) this.groundCapMesh.instanceColor.needsUpdate = true;
@@ -1247,8 +1338,11 @@ export class VoxelDungeonSceneController {
     // Advance sky-impact biome transition projectiles & crater expansion waves
     this.stepBiomeCataclysm(dt);
 
-    // Update terrain instanced grid & smooth sky/lighting transitions
-    this.rebuildTerrainInstances();
+    // Only rebuild the ~2,030-column terrain buffer when row index advances or biome wave moves!
+    const currentStartZ = Math.floor(this.partyZ) - ROWS_AHEAD;
+    if (shouldRebuildTerrain(currentStartZ, this.lastTerrainStartZ, this.targetBiomeIdx !== null, this.terrainDirty)) {
+      this.rebuildTerrainInstances();
+    }
     this.stepAtmosphere(dt);
 
     // Move key light shadow frustum & skirt plane with the marching squad
@@ -1289,8 +1383,9 @@ export class VoxelDungeonSceneController {
       // Slight accelerating fall curve
       const ease = t * t * (0.4 + 0.6 * t);
       p.group.position.lerpVectors(p.start, p.target, ease);
-      p.group.lookAt(p.start);
-      p.group.rotateX(Math.PI / 2);
+      _dir.subVectors(p.start, p.target).normalize();
+      _quat.setFromUnitVectors(_up, _dir);
+      p.group.quaternion.copy(_quat);
 
       p.trailTimer -= dt;
       if (p.trailTimer <= 0 && this.particlesEnabled) {
@@ -1318,11 +1413,11 @@ export class VoxelDungeonSceneController {
       }
     }
 
-    // Expand every active crater wave outward
+    // Expand every active crater wave outward fast enough to engulf the marching horizon
     for (let i = 0; i < this.craters.length; i++) {
       const c = this.craters[i];
       if (c.active && c.radius < c.maxRadius) {
-        c.radius += dt * 11.5;
+        c.radius += dt * 14.5;
       }
     }
 
@@ -1341,26 +1436,57 @@ export class VoxelDungeonSceneController {
       }
     }
 
-    // Tint landmark obstacles progressively once wave reaches completion
+    // Complete transition cleanly once all impact waves engulf the corridor
     if (this.craters.length > 0 && this.craters.every((c) => c.active) && isMultiCraterComplete(this.craters)) {
       this.activeBiomeIdx = this.targetBiomeIdx;
       this.targetBiomeIdx = null;
       this.craters = [];
       this.clearProjectiles();
+      this.terrainDirty = true;
+      this.syncCurBiomeColors(targetBiome);
       this.tintAllLandmarks(targetBiome);
     }
+  }
+
+  private syncCurBiomeColors(biome: VoxelWorldBiome) {
+    this.curBiomeColors.rock.setHex(biome.mountainColor);
+    this.curBiomeColors.cap.setHex(biome.mountainCap);
+    this.curBiomeColors.wall.setHex(biome.wallColor);
+    this.curBiomeColors.wallAcc.setHex(biome.wallAccent);
+    this.curBiomeColors.prop1.setHex(biome.propPrimary);
+    this.curBiomeColors.prop2.setHex(biome.propSecondary);
+    this.curBiomeColors.water.setHex(biome.waterTop);
+    this.curBiomeColors.lava.setHex(biome.hazardTop);
+    this.curBiomeColors.lavaGlow.setHex(biome.hazardGlow);
+    this.curBiomeColors.deep.setHex(biome.deepColor);
+  }
+
+  private applyBiomeImmediate(biome: VoxelWorldBiome) {
+    this.syncCurBiomeColors(biome);
+    _skyCur.setHex(biome.skyColor);
+    _fogCur.setHex(biome.fogColor);
+    (this.scene.background as THREE.Color).copy(_skyCur);
+    (this.scene.fog as THREE.FogExp2).color.copy(_fogCur);
+    this.hemiLight.color.setHex(biome.hemiSky);
+    this.hemiLight.groundColor.setHex(biome.hemiGround);
+    this.keyLight.color.setHex(biome.keyLight);
+    this.rimLight.color.setHex(biome.rimLight);
+    this.tintAllLandmarks(biome);
   }
 
   private tintAllLandmarks(biome: VoxelWorldBiome) {
     for (const entry of this.landmarks.values()) {
       for (const m of entry.rockMats) m.color.setHex(biome.mountainColor);
       for (const m of entry.capMats) m.color.setHex(biome.mountainCap);
+      for (const m of entry.wallMats) m.color.setHex(biome.wallColor);
+      for (const m of entry.wallAccMats) m.color.setHex(biome.wallAccent);
       for (const m of entry.propPrimaryMats) m.color.setHex(biome.propPrimary);
       for (const m of entry.propSecondaryMats) m.color.setHex(biome.propSecondary);
       for (const m of entry.waterfallMats) {
         m.color.setHex(biome.waterTop);
         m.emissive.setHex(biome.waterTop);
       }
+      for (const m of entry.foamMats) m.color.setHex(biome.waterFoam);
       for (const m of entry.lavaMats) {
         m.color.setHex(biome.hazardTop);
         m.emissive.setHex(biome.hazardGlow);
@@ -1371,7 +1497,7 @@ export class VoxelDungeonSceneController {
 
   private stepAtmosphere(dt: number) {
     const biome = VOXEL_WORLD_BIOMES[this.targetBiomeIdx ?? this.activeBiomeIdx];
-    const lerpT = 1 - Math.exp(-1.6 * dt);
+    const lerpT = 1 - Math.exp(-1.8 * dt);
     _skyTarget.setHex(biome.skyColor);
     _fogTarget.setHex(biome.fogColor);
     _hemiSkyTarget.setHex(biome.hemiSky);
@@ -1387,6 +1513,49 @@ export class VoxelDungeonSceneController {
     this.hemiLight.groundColor.lerp(_hemiGroundTarget, lerpT);
     this.keyLight.color.lerp(_keyTarget, lerpT);
     this.rimLight.color.lerp(_rimTarget, lerpT);
+
+    // Smoothly morph obstacle materials alongside the sky/ground transition wave
+    _rockTarget.setHex(biome.mountainColor);
+    _capTarget.setHex(biome.mountainCap);
+    _wallTarget.setHex(biome.wallColor);
+    _wallAccTarget.setHex(biome.wallAccent);
+    _prop1Target.setHex(biome.propPrimary);
+    _prop2Target.setHex(biome.propSecondary);
+    _waterTarget.setHex(biome.waterTop);
+    _lavaTarget.setHex(biome.hazardTop);
+    _lavaGlowTarget.setHex(biome.hazardGlow);
+    _deepTarget.setHex(biome.deepColor);
+
+    this.curBiomeColors.rock.lerp(_rockTarget, lerpT);
+    this.curBiomeColors.cap.lerp(_capTarget, lerpT);
+    this.curBiomeColors.wall.lerp(_wallTarget, lerpT);
+    this.curBiomeColors.wallAcc.lerp(_wallAccTarget, lerpT);
+    this.curBiomeColors.prop1.lerp(_prop1Target, lerpT);
+    this.curBiomeColors.prop2.lerp(_prop2Target, lerpT);
+    this.curBiomeColors.water.lerp(_waterTarget, lerpT);
+    this.curBiomeColors.lava.lerp(_lavaTarget, lerpT);
+    this.curBiomeColors.lavaGlow.lerp(_lavaGlowTarget, lerpT);
+    this.curBiomeColors.deep.lerp(_deepTarget, lerpT);
+
+    this.skirtMat.color.copy(this.curBiomeColors.deep);
+    if (this.targetBiomeIdx !== null) {
+      for (const entry of this.landmarks.values()) {
+        for (const m of entry.rockMats) m.color.lerp(_rockTarget, lerpT);
+        for (const m of entry.capMats) m.color.lerp(_capTarget, lerpT);
+        for (const m of entry.wallMats) m.color.lerp(_wallTarget, lerpT);
+        for (const m of entry.wallAccMats) m.color.lerp(_wallAccTarget, lerpT);
+        for (const m of entry.propPrimaryMats) m.color.lerp(_prop1Target, lerpT);
+        for (const m of entry.propSecondaryMats) m.color.lerp(_prop2Target, lerpT);
+        for (const m of entry.waterfallMats) {
+          m.color.lerp(_waterTarget, lerpT);
+          m.emissive.lerp(_waterTarget, lerpT);
+        }
+        for (const m of entry.lavaMats) {
+          m.color.lerp(_lavaTarget, lerpT);
+          m.emissive.lerp(_lavaGlowTarget, lerpT);
+        }
+      }
+    }
   }
 
   private stepActors(dt: number, combat: CombatState | null) {
@@ -1450,9 +1619,13 @@ export class VoxelDungeonSceneController {
           this.marchFactor > 0.35 && Math.hypot(moveDx, moveDz) > 0.002
             ? Math.atan2(-moveDx, -moveDz)
             : 0; // straight forward (-Z) toward enemies
-        rig.root.rotation.y = THREE.MathUtils.lerp(rig.root.rotation.y, targetYaw, 1 - Math.exp(-10 * dt));
+        rig.root.rotation.y = lerpAngle(rig.root.rotation.y, targetYaw, 1 - Math.exp(-10 * dt));
       } else {
-        rig.root.rotation.y = THREE.MathUtils.lerp(rig.root.rotation.y, 0, 1 - Math.exp(-10 * dt));
+        const toPartyX = this.partyX - nx;
+        const toPartyZ = this.partyZ - nz;
+        const enemyYaw =
+          Math.hypot(toPartyX, toPartyZ) > 0.25 ? Math.atan2(toPartyX, toPartyZ) * 0.45 : 0;
+        rig.root.rotation.y = lerpAngle(rig.root.rotation.y, enemyYaw, 1 - Math.exp(-8 * dt));
       }
 
       // Limb walk / idle animation
@@ -1529,7 +1702,7 @@ export class VoxelDungeonSceneController {
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
   }
 
-  private stepCamera(dt: number, combat: CombatState | null) {
+  private computeCameraTargets(combat: CombatState | null) {
     const mode = this.cameraMode === 'auto' && this.autoCameraTransition ? 'third_person' : this.cameraMode;
     const zScale = this.cameraZoom * 0.85;
 
@@ -1558,7 +1731,17 @@ export class VoxelDungeonSceneController {
     const baseGroundY = voxelGroundHeightAt(this.partyX, this.partyZ);
     _camDesired.set(this.partyX * 0.9 + offX, baseGroundY + offY, this.partyZ + offZ);
     _camLookDesired.set(this.partyX * 0.85, baseGroundY + 1.45, this.partyZ + lookZ);
+  }
 
+  private snapCameraToParty(combat: CombatState | null) {
+    this.computeCameraTargets(combat);
+    this.camera.position.copy(_camDesired);
+    _camLookCur.copy(_camLookDesired);
+    this.camera.lookAt(_camLookCur);
+  }
+
+  private stepCamera(dt: number, combat: CombatState | null) {
+    this.computeCameraTargets(combat);
     const damp = 1 - Math.exp(-5.0 * dt);
     this.camera.position.lerp(_camDesired, damp);
     _camLookCur.lerp(_camLookDesired, damp);
@@ -1660,8 +1843,11 @@ export class VoxelDungeonSceneController {
       for (const m of [
         ...entry.lavaMats,
         ...entry.waterfallMats,
+        ...entry.foamMats,
         ...entry.rockMats,
         ...entry.capMats,
+        ...entry.wallMats,
+        ...entry.wallAccMats,
         ...entry.propPrimaryMats,
         ...entry.propSecondaryMats,
       ]) {
@@ -1669,6 +1855,17 @@ export class VoxelDungeonSceneController {
       }
     }
     this.landmarks.clear();
+
+    // Dispose butterfly meshes & materials
+    this.butterfly.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat.dispose();
+      }
+    });
 
     this.groundCapMesh.geometry.dispose();
     (this.groundCapMesh.material as THREE.Material).dispose();
@@ -1686,6 +1883,8 @@ export class VoxelDungeonSceneController {
     this.waterTex.dispose();
     this.lavaTex.dispose();
     this.shadowTex.dispose();
+    this.envTarget?.dispose();
+    this.envTarget = null;
     this.vfx.dispose();
     this.textures.dispose();
     this.renderer.dispose();
