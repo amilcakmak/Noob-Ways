@@ -234,12 +234,13 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
   const bustedUrl = `${url}${sep}t=${Date.now()}`;
   const isGitHubApi = /^https:\/\/api\.github\.com\//i.test(url);
   const acceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
+  const useNativeHttp = isNativeOtaSupported();
 
-  addOtaLog('info', tag, `GET ${url}`);
+  addOtaLog('info', tag, `GET (${useNativeHttp ? 'CapacitorHttp' : 'fetch'}) ${url}`);
 
   // Use native HTTP on Android/iOS so GitHub Releases 302 redirects to
   // objects.githubusercontent.com never fail with WebView CORS errors.
-  if (isNativeOtaSupported()) {
+  if (useNativeHttp) {
     const res = await CapacitorHttp.get({
       url: bustedUrl,
       connectTimeout: OTA_REQUEST_TIMEOUT_MS,
@@ -291,6 +292,12 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
       const msg = `Request timed out (${OTA_REQUEST_TIMEOUT_MS}ms)`;
       addOtaLog('error', tag, msg);
       throw new Error(msg);
+    }
+    const rawMsg = describeError(err);
+    if (/failed to fetch/i.test(rawMsg)) {
+      const corsMsg = `${rawMsg} (web CORS blocked — check R2 CORS Policy / Access-Control-Allow-Origin)`;
+      addOtaLog('warn', tag, corsMsg);
+      throw new Error(corsMsg);
     }
     throw err;
   } finally {

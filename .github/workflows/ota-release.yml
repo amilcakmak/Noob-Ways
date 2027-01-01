@@ -33,7 +33,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   R2_BUCKET: ${{ vars.R2_BUCKET || 'ota-releases' }}
@@ -87,22 +87,30 @@ jobs:
           no_check_bucket = true
           EOF
 
-      - name: Fetch existing R2 history & resolve unique SemVer (-bN on collision)
+      - name: Fetch existing R2 & GitHub Releases history & resolve unique SemVer (-bN on collision)
         id: ver
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           rm -f /tmp/prev-ota-history.json /tmp/prev-ota-manifest.json
           rclone copyto "ota:${R2_BUCKET}/ota-history.json" /tmp/prev-ota-history.json >/dev/null 2>&1 || true
           rclone copyto "ota:${R2_BUCKET}/ota-manifest.json" /tmp/prev-ota-manifest.json >/dev/null 2>&1 || true
+          RELEASE_LIST="$(gh release list --limit 100 --json tagName,name 2>/dev/null || echo '[]')"
           export EXISTING_OTA_VERSIONS="$(node --input-type=module -e "
             import fs from 'node:fs';
             import {collectKnownVersions} from './scripts/update-ota-history.mjs';
             const readJson = (p) => { try { return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null; } catch { return null; } };
-            const versions = collectKnownVersions(readJson('/tmp/prev-ota-history.json'), readJson('/tmp/prev-ota-manifest.json'));
-            console.log(JSON.stringify(versions));
-          ")"
-          echo "Known R2 versions: $EXISTING_OTA_VERSIONS"
+            const r2Versions = collectKnownVersions(readJson('/tmp/prev-ota-history.json'), readJson('/tmp/prev-ota-manifest.json'));
+            const ghList = (() => { try { return JSON.parse(process.argv[1] || '[]'); } catch { return []; } })();
+            const merged = new Set(r2Versions);
+            for (const r of ghList) {
+              if (r && r.tagName) merged.add(String(r.tagName));
+              if (r && r.name) merged.add(String(r.name));
+            }
+            console.log(JSON.stringify(Array.from(merged)));
+          " "$RELEASE_LIST")"
+          echo "Known R2 + GitHub versions: $EXISTING_OTA_VERSIONS"
           node scripts/extract-changelog.mjs
           RESOLVED_VERSION="$(grep '^version=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           echo "Resolved unique OTA version: $RESOLVED_VERSION"
@@ -203,3 +211,31 @@ jobs:
             --header-upload "Cache-Control: no-store"
 
           echo "Published OTA v${VERSION} to ${R2_PUBLIC_BASE_URL}"
+
+      - name: Write GitHub Release body
+        env:
+          RELEASE_BODY: ${{ steps.ver.outputs.release_body }}
+        run: printf '%s\n' "$RELEASE_BODY" > ota-out/release-notes.md
+
+      - name: Publish backup GitHub Release (non-blocking)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::warning::Missing release tag; skipping backup GitHub Release."
+            exit 0
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::warning::GitHub Release tag already exists ($TAG); skipping backup publish."
+            exit 0
+          fi
+          gh release create "$TAG" \
+            ota-out/dist.zip \
+            ota-out/ota-manifest.json \
+            --latest \
+            --title "$DISPLAY_VERSION" \
+            --notes-file ota-out/release-notes.md
+          echo "Published backup GitHub Release: $TAG"
