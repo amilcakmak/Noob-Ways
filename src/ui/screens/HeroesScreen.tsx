@@ -3,6 +3,13 @@ import {Box, Check, Lock, Plus, Star, Swords} from 'lucide-react';
 import {BALANCE, starUpgradeCost} from '../../config/balance';
 import {HERO_DEFINITIONS, HERO_IDS} from '../../config/heroes';
 import {PET_DEFINITIONS, petBonusScale, petUpgradeCost} from '../../config/pets';
+import {
+  QUICK_OPEN_BOX_COUNTS,
+  computeBoxBuyBatch,
+  computeBoxOpenCount,
+  computePetUpgradeBatch,
+  sanitizeBulkMultiplier,
+} from '../../core/bulk';
 import type {HeroId} from '../../core/types';
 import {formatCompact} from '../../core/utils';
 import {getHeroPower} from '../../heroes/heroSystem';
@@ -10,6 +17,7 @@ import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
 import {getAllUnlockedPetBonuses, getPetKillProgress} from '../../progression/petSystem';
 import {RARITY_COLORS} from '../../themes';
+import {BulkMultiplierButton} from '../components/BulkMultiplierButton';
 import {HeroDetailView} from '../components/HeroDetailView';
 import {HeroPortrait} from '../components/HeroPortrait';
 
@@ -324,50 +332,106 @@ export const HeroesScreen: React.FC<Props> = ({
         </div>
       )}
 
-      {subTab === 'boxes' && (
-        <div className="nw-scroll flex-1 p-3">
-          <div className="nw-panel rounded-xl p-4 text-center space-y-3">
-            <Box className="w-12 h-12 mx-auto" style={{color: 'var(--nw-accent)'}} />
-            <div className="font-display text-base font-bold">
-              {t(lang, 'hero_boxes')}: <span className="font-mono-num">{save.heroBoxes}</span>
-            </div>
-            <p className="text-xs" style={{color: 'var(--nw-text-muted)'}}>
-              {t(lang, 'box_odds')}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={engine.openHeroBox}
-                disabled={save.heroBoxes <= 0}
-                className="nw-btn-primary py-2.5 rounded-lg text-xs"
+      {subTab === 'boxes' && (() => {
+        const bulkMult = sanitizeBulkMultiplier(save.settings.bulkMultiplier);
+        const openCount = computeBoxOpenCount(save.heroBoxes, bulkMult);
+        const buyBatch = computeBoxBuyBatch(save.economy.currencies.gems, bulkMult);
+        const res = engine.boxResult;
+        const isBatchRes = Boolean(res && (res.totalOpened ?? 1) > 1);
+
+        return (
+          <div className="nw-scroll flex-1 p-3">
+            <div className="nw-panel rounded-xl p-4 text-center space-y-3">
+              <Box className="w-12 h-12 mx-auto" style={{color: 'var(--nw-accent)'}} />
+              <div className="font-display text-base font-bold">
+                {t(lang, 'hero_boxes')}: <span className="font-mono-num">{save.heroBoxes}</span>
+              </div>
+              <p className="text-xs" style={{color: 'var(--nw-text-muted)'}}>
+                {t(lang, 'box_odds')}
+              </p>
+
+              {/* Global Multiplier Cycle Row */}
+              <div
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl"
+                style={{backgroundColor: 'var(--nw-bg-elevated)', border: '1px solid var(--nw-border)'}}
               >
-                {t(lang, 'open_box')}
-              </button>
-              <button
-                onClick={engine.buyHeroBox}
-                disabled={save.economy.currencies.gems < BALANCE.heroBoxGemCost}
-                className="nw-btn-secondary py-2.5 rounded-lg text-xs font-mono-num"
-              >
-                {t(lang, 'buy_box')} · {BALANCE.heroBoxGemCost}💎
-              </button>
-            </div>
-            {engine.boxResult && (
-              <div className="nw-panel-elevated p-3 rounded-lg flex items-center gap-3 text-left">
-                <HeroPortrait heroId={engine.boxResult.heroId} size={46} />
-                <div>
-                  <div className="font-display text-sm font-bold">
-                    {HERO_DEFINITIONS[engine.boxResult.heroId].name}
-                  </div>
-                  <div className="text-xs" style={{color: engine.boxResult.isNew ? 'var(--nw-heal)' : 'var(--nw-accent)'}}>
-                    {engine.boxResult.isNew
-                      ? t(lang, 'box_result_new')
-                      : `${t(lang, 'box_result_dup')} (+${engine.boxResult.shardsGained})`}
+                <span className="text-xs font-semibold" style={{color: 'var(--nw-text-muted)'}}>
+                  {t(lang, 'bulk_mult_label')}
+                </span>
+                <BulkMultiplierButton engine={engine} lang={lang} />
+              </div>
+
+              {/* Primary Multiplier-Driven Open / Buy Buttons */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engine.openHeroBox(bulkMult, false)}
+                  disabled={openCount <= 0}
+                  className="nw-btn-primary py-2.5 rounded-lg text-xs font-mono-num whitespace-nowrap"
+                >
+                  {t(lang, 'open_box')}
+                  {openCount > 1 ? ` +${openCount}` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine.buyHeroBox(bulkMult)}
+                  disabled={buyBatch.count <= 0}
+                  className="nw-btn-secondary py-2.5 rounded-lg text-xs font-mono-num whitespace-nowrap"
+                >
+                  {t(lang, 'buy_box')}
+                  {buyBatch.count > 1 ? ` +${buyBatch.count}` : ''} ·{' '}
+                  {buyBatch.count > 0 ? formatCompact(buyBatch.totalGems) : BALANCE.heroBoxGemCost}💎
+                </button>
+              </div>
+
+              {/* Extra Quick Exact-Count Open Buttons (5 / 10 / 15 / 20) */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {QUICK_OPEN_BOX_COUNTS.map((qty) => (
+                  <button
+                    key={qty}
+                    type="button"
+                    onClick={() => engine.openHeroBox(qty, true)}
+                    disabled={save.heroBoxes < qty}
+                    className="nw-btn-secondary py-2.5 px-2 rounded-lg text-[11px] font-semibold leading-tight"
+                  >
+                    {t(lang, `box_open_${qty}` as 'box_open_5' | 'box_open_10' | 'box_open_15' | 'box_open_20')}
+                  </button>
+                ))}
+              </div>
+
+              {res && (
+                <div className="nw-panel-elevated p-3 rounded-lg flex items-center gap-3 text-left">
+                  <HeroPortrait heroId={res.heroId} size={46} />
+                  <div className="min-w-0">
+                    {isBatchRes ? (
+                      <>
+                        <div className="font-display text-sm font-bold font-mono-num">
+                          {res.totalOpened} {t(lang, 'box_batch_opened')}
+                        </div>
+                        <div className="text-xs font-mono-num" style={{color: (res.newCount ?? 0) > 0 ? 'var(--nw-heal)' : 'var(--nw-accent)'}}>
+                          {res.newCount ?? 0} {t(lang, 'box_batch_new')} · {res.dupCount ?? 0} {t(lang, 'box_batch_dup')}
+                          {(res.bonusShards ?? 0) > 0 ? ` · +${res.bonusShards} ${t(lang, 'box_batch_bonus')}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="font-display text-sm font-bold">
+                          {HERO_DEFINITIONS[res.heroId].name}
+                        </div>
+                        <div className="text-xs" style={{color: res.isNew ? 'var(--nw-heal)' : 'var(--nw-accent)'}}>
+                          {res.isNew
+                            ? t(lang, 'box_result_new')
+                            : `${t(lang, 'box_result_dup')} (+${res.shardsGained})`}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {subTab === 'pets' && (() => {
         const totalPetBonuses = getAllUnlockedPetBonuses(save.pets);
@@ -400,11 +464,21 @@ export const HeroesScreen: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Pet Bulk Upgrade Multiplier Row */}
+            <div className="nw-panel rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold" style={{color: 'var(--nw-text-muted)'}}>
+                {t(lang, 'pet_bulk_label')}
+              </span>
+              <BulkMultiplierButton engine={engine} lang={lang} />
+            </div>
+
             {PET_DEFINITIONS.map((pet) => {
               const st = save.pets[pet.id];
               const isCompanion = save.activePetId === pet.id;
               const sc = petBonusScale(st?.level ?? 1);
               const cost = petUpgradeCost(pet.baseCost, st?.level ?? 1);
+              const bulkMult = sanitizeBulkMultiplier(save.settings.bulkMultiplier);
+              const petBatch = computePetUpgradeBatch(pet.baseCost, st?.level ?? 1, save.economy.currencies.gold, bulkMult);
               const killProg = getPetKillProgress(pet, save.onlineEnemyKills);
               const goalEnemyLabel = pet.unlockGoal
                 ? pet.unlockGoal.enemyType === 'boss'
@@ -466,11 +540,12 @@ export const HeroesScreen: React.FC<Props> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => engine.upgradePet(pet.id)}
-                            disabled={save.economy.currencies.gold < cost}
-                            className="nw-btn-secondary px-2.5 min-h-[32px] py-1 rounded text-[10px] font-mono-num"
+                            onClick={() => engine.upgradePet(pet.id, bulkMult)}
+                            disabled={petBatch.count <= 0}
+                            className="nw-btn-secondary px-2.5 min-h-[32px] py-1 rounded text-[10px] font-mono-num whitespace-nowrap"
                           >
-                            {formatCompact(cost)}g
+                            {petBatch.count > 1 ? `+${petBatch.count} · ` : ''}
+                            {formatCompact(petBatch.count > 0 ? petBatch.totalGold : cost)}g
                           </button>
                         </>
                       ) : (

@@ -732,4 +732,16 @@ export const EN: Record<string, string> = {
   loot_bg_equipped: 'equipped',
   loot_bg_sold: 'sold',
   loot_bg_vaulted: 'vaulted',
+  // Bulk Multiplier & Quick Box Open
+  bulk_mult_label: 'Multiplier',
+  bulk_max: 'Max',
+  box_open_5: 'Open 5 Hero Boxes',
+  box_open_10: 'Open 10 Hero Boxes',
+  box_open_15: 'Open 15 Hero Boxes',
+  box_open_20: 'Open 20 Hero Boxes',
+  box_batch_opened: 'boxes opened',
+  box_batch_new: 'new',
+  box_batch_dup: 'dup',
+  box_batch_bonus: 'bonus shards',
+  pet_bulk_label: 'Upgrade Multiplier',
 };

@@ -1,5 +1,6 @@
 import {PET_DEFINITIONS} from '../config/pets';
 import {createInitialAdState} from '../ads/adService';
+import {sanitizeBulkMultiplier} from '../core/bulk';
 import {sanitizeGameSpeed} from '../core/speed';
 import type {GameSaveData, PetState} from '../core/types';
 import {computeChecksum, deepClone} from '../core/utils';
@@ -68,6 +69,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
       gameSpeedTarget: 2,
       autoEquipFree: false,
       showLootCards: true,
+      bulkMultiplier: 1,
       soundEnabled: false,
       musicEnabled: false,
     },
@@ -160,6 +162,7 @@ export function migrateSave(raw: unknown, now = Date.now()): GameSaveData {
       mergedSettings.gameSpeed = migratedEnabled ? migratedTarget : 1;
       mergedSettings.showLootCards =
         typeof src.settings?.showLootCards === 'boolean' ? src.settings.showLootCards : true;
+      mergedSettings.bulkMultiplier = sanitizeBulkMultiplier(src.settings?.bulkMultiplier);
       return mergedSettings;
     })(),
     economy: {

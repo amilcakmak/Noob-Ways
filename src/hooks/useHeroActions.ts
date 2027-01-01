@@ -1,13 +1,19 @@
 import {useCallback} from 'react';
 import type {RewardedPlacement} from '../ads/adService';
-import {BALANCE, heroXpRequired, skillNodeUpgradeCost} from '../config/balance';
+import {BALANCE, skillNodeUpgradeCost} from '../config/balance';
 import {HERO_DEFINITIONS} from '../config/heroes';
-import {PET_DEFINITIONS, petUpgradeCost} from '../config/pets';
+import {PET_DEFINITIONS} from '../config/pets';
+import {
+  computeBoxBuyBatch,
+  computeBoxOpenCount,
+  computeHeroLevelUpBatch,
+  computePetUpgradeBatch,
+  sanitizeBulkMultiplier,
+} from '../core/bulk';
 import {SeededRng} from '../core/rng';
-import type {GameSaveData, HeroId} from '../core/types';
+import type {BulkMultiplier, GameSaveData, HeroId} from '../core/types';
 import {addCurrency, spendCurrency} from '../economy/economy';
 import {
-  canLevelUpHero,
   canUpgradeStar,
   getSkillResetRefund,
   isSkillNodeUnlocked,
@@ -26,16 +32,36 @@ export function useHeroActions({
   updateSave: SaveUpdater;
   pushToast: (text: string, tone?: ToastTone) => void;
   triggerRewardedAd: (placement: RewardedPlacement, title: string, onComplete: () => void) => void;
-  setBoxResult: (result: {heroId: HeroId; isNew: boolean; shardsGained: number} | null) => void;
+  setBoxResult: (result: {
+    heroId: HeroId;
+    isNew: boolean;
+    shardsGained: number;
+    totalOpened?: number;
+    newCount?: number;
+    dupCount?: number;
+    bonusShards?: number;
+  } | null) => void;
 }) {
-  const levelUpHero = useCallback((heroId: HeroId) => {
+  const levelUpHero = useCallback((heroId: HeroId, multiplier?: BulkMultiplier) => {
     updateSave((prev) => {
       const hero = prev.heroes[heroId];
       if (!hero) return prev;
-      const check = canLevelUpHero(hero, prev.economy.currencies.gold);
-      if (!check.ok) return prev;
-      const res = spendCurrency(prev.economy, 'gold', check.goldCost, `hero_lvl_${heroId}`);
+      const mult = sanitizeBulkMultiplier(multiplier ?? prev.settings.bulkMultiplier);
+      const batch = computeHeroLevelUpBatch(hero, prev.economy.currencies.gold, mult);
+      if (batch.count <= 0) return prev;
+      const res = spendCurrency(prev.economy, 'gold', batch.totalGold, `hero_lvl_${heroId}_x${batch.count}`);
       if (!res.ok) return prev;
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        batch.count > 1
+          ? isTr
+            ? `${HERO_DEFINITIONS[heroId].name} +${batch.count} seviye atladı! (Lv.${batch.nextLevel})`
+            : `${HERO_DEFINITIONS[heroId].name} leveled up +${batch.count}! (Lv.${batch.nextLevel})`
+          : isTr
+            ? `${HERO_DEFINITIONS[heroId].name} seviye atladı! (Lv.${batch.nextLevel})`
+            : `${HERO_DEFINITIONS[heroId].name} leveled up!`,
+        'heal',
+      );
       return {
         ...prev,
         economy: res.economy,
@@ -43,13 +69,12 @@ export function useHeroActions({
           ...prev.heroes,
           [heroId]: {
             ...hero,
-            level: hero.level + 1,
-            xp: Math.max(0, hero.xp - heroXpRequired(hero.level)),
+            level: batch.nextLevel,
+            xp: batch.nextXp,
           },
         },
       };
     });
-    pushToast(`${HERO_DEFINITIONS[heroId].name} leveled up!`, 'heal');
   }, [pushToast, updateSave]);
 
   const unlockHeroWithShards = useCallback((heroId: HeroId) => {
@@ -99,37 +124,96 @@ export function useHeroActions({
     pushToast(`${HERO_DEFINITIONS[heroId].name} ascended!`, 'gold');
   }, [pushToast, updateSave]);
 
-  const buyHeroBox = useCallback(() => {
+  const buyHeroBox = useCallback((multiplier?: BulkMultiplier) => {
     updateSave((prev) => {
-      const res = spendCurrency(prev.economy, 'gems', BALANCE.heroBoxGemCost, 'buy_hero_box');
+      const mult = sanitizeBulkMultiplier(multiplier ?? prev.settings.bulkMultiplier);
+      const batch = computeBoxBuyBatch(prev.economy.currencies.gems, mult);
+      if (batch.count <= 0) return prev;
+      const res = spendCurrency(prev.economy, 'gems', batch.totalGems, `buy_hero_box_x${batch.count}`);
       if (!res.ok) return prev;
-      return {...prev, economy: res.economy, heroBoxes: prev.heroBoxes + 1};
+      const isTr = prev.settings.language === 'tr';
+      pushToast(
+        isTr
+          ? `${batch.count} kahraman sandığı satın alındı!`
+          : `Purchased ${batch.count} hero ${batch.count === 1 ? 'box' : 'boxes'}!`,
+        'gold',
+      );
+      return {...prev, economy: res.economy, heroBoxes: prev.heroBoxes + batch.count};
     });
-  }, [updateSave]);
+  }, [pushToast, updateSave]);
 
-  const openHeroBox = useCallback(() => {
+  const openHeroBox = useCallback((countOrMultiplier?: BulkMultiplier | number, exact = false) => {
     updateSave((prev) => {
       if (prev.heroBoxes <= 0) return prev;
-      const rng = new SeededRng(Date.now() ^ prev.dungeon.totalVictories ^ prev.heroBoxes);
-      const roll = rollHeroBox(rng);
-      const target = prev.heroes[roll.heroId];
-      const isNew = !target.unlocked;
-      const nextHero = isNew
-        ? {...target, unlocked: true}
-        : {...target, shards: target.shards + BALANCE.heroBoxDuplicateShards};
+      let count = 0;
+      if (exact && typeof countOrMultiplier === 'number') {
+        const targetCount = Math.max(1, Math.floor(countOrMultiplier));
+        if (prev.heroBoxes < targetCount) return prev;
+        count = targetCount;
+      } else {
+        const mult = sanitizeBulkMultiplier(countOrMultiplier ?? prev.settings.bulkMultiplier);
+        count = computeBoxOpenCount(prev.heroBoxes, mult);
+      }
+      if (count <= 0) return prev;
+
+      const heroes = {...prev.heroes};
+      let newCount = 0;
+      let dupCount = 0;
+      let bonusShards = 0;
+      let lastHeroId: HeroId = 'demirkan';
+      let lastIsNew = false;
+      let lastShardsGained = 0;
+      const baseSeed = Date.now() ^ prev.dungeon.totalVictories ^ prev.heroBoxes;
+
+      for (let i = 0; i < count; i++) {
+        const rng = new SeededRng((baseSeed ^ Math.imul(i + 1, 2654435761)) >>> 0);
+        const roll = rollHeroBox(rng);
+        const target = heroes[roll.heroId];
+        const isNew = !target.unlocked;
+        if (isNew) {
+          heroes[roll.heroId] = {...target, unlocked: true};
+          newCount += 1;
+          lastShardsGained = 0;
+        } else {
+          heroes[roll.heroId] = {...target, shards: target.shards + BALANCE.heroBoxDuplicateShards};
+          dupCount += 1;
+          bonusShards += 5;
+          lastShardsGained = BALANCE.heroBoxDuplicateShards;
+        }
+        lastHeroId = roll.heroId;
+        lastIsNew = isNew;
+      }
+
       setBoxResult({
-        heroId: roll.heroId,
-        isNew,
-        shardsGained: isNew ? 0 : BALANCE.heroBoxDuplicateShards,
+        heroId: lastHeroId,
+        isNew: lastIsNew,
+        shardsGained: lastShardsGained,
+        totalOpened: count,
+        newCount,
+        dupCount,
+        bonusShards,
       });
+
+      if (count > 1) {
+        const isTr = prev.settings.language === 'tr';
+        pushToast(
+          isTr
+            ? `${count} sandık açıldı: ${newCount} yeni, ${dupCount} kopya (+${bonusShards} parça)`
+            : `Opened ${count} boxes: ${newCount} new, ${dupCount} dup (+${bonusShards} shards)`,
+          newCount > 0 ? 'gold' : 'info',
+        );
+      }
+
       return {
         ...prev,
-        heroBoxes: prev.heroBoxes - 1,
-        heroes: {...prev.heroes, [roll.heroId]: nextHero},
-        economy: isNew ? prev.economy : addCurrency(prev.economy, 'heroShards', 5, 'box_dup_bonus'),
+        heroBoxes: prev.heroBoxes - count,
+        heroes,
+        economy: bonusShards > 0
+          ? addCurrency(prev.economy, 'heroShards', bonusShards, `box_dup_bonus_x${dupCount}`)
+          : prev.economy,
       };
     });
-  }, [updateSave]);
+  }, [pushToast, setBoxResult, updateSave]);
 
   const upgradeSkillNode = useCallback((heroId: HeroId, nodeId: string) => {
     updateSave((prev) => {
@@ -263,17 +347,28 @@ export function useHeroActions({
     });
   }, [pushToast, updateSave]);
 
-  const upgradePet = useCallback((petId: string) => {
+  const upgradePet = useCallback((petId: string, multiplier?: BulkMultiplier) => {
     updateSave((prev) => {
       const def = PET_DEFINITIONS.find((p) => p.id === petId);
       const st = prev.pets[petId];
       if (!def || !st?.unlocked) return prev;
-      const cost = petUpgradeCost(def.baseCost, st.level);
-      const sp = spendCurrency(prev.economy, 'gold', cost, `up_pet_${petId}`);
+      const mult = sanitizeBulkMultiplier(multiplier ?? prev.settings.bulkMultiplier);
+      const batch = computePetUpgradeBatch(def.baseCost, st.level, prev.economy.currencies.gold, mult);
+      if (batch.count <= 0) return prev;
+      const sp = spendCurrency(prev.economy, 'gold', batch.totalGold, `up_pet_${petId}_x${batch.count}`);
       if (!sp.ok) return prev;
-      return {...prev, economy: sp.economy, pets: {...prev.pets, [petId]: {...st, level: st.level + 1}}};
+      if (batch.count > 1) {
+        const isTr = prev.settings.language === 'tr';
+        pushToast(
+          isTr
+            ? `Pet +${batch.count} seviye yükseltildi! (Lv.${batch.nextLevel})`
+            : `Pet upgraded +${batch.count}! (Lv.${batch.nextLevel})`,
+          'heal',
+        );
+      }
+      return {...prev, economy: sp.economy, pets: {...prev.pets, [petId]: {...st, level: batch.nextLevel}}};
     });
-  }, [updateSave]);
+  }, [pushToast, updateSave]);
 
   return {
     levelUpHero,

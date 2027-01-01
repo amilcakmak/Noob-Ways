@@ -1,4 +1,5 @@
 export type Language = 'en' | 'tr';
+export type BulkMultiplier = 1 | 5 | 10 | 100 | 'max';
 export type ThemeId = 'royal' | 'quartz';
 export type CameraMode = 'auto' | 'first_person' | 'third_person' | 'isometric';
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
@@ -665,6 +666,7 @@ export interface SettingsState {
   gameSpeedTarget?: number;
   autoEquipFree: boolean;
   showLootCards?: boolean;
+  bulkMultiplier?: BulkMultiplier;
   soundEnabled: boolean;
   musicEnabled: boolean;
 }

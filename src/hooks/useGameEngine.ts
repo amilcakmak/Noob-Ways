@@ -7,6 +7,7 @@ import {
 } from '../config/balance';
 import {adProvider, type RewardedPlacement} from '../ads/adService';
 import {createCombatState} from '../combat/combatEngine';
+import {nextBulkMultiplier, sanitizeBulkMultiplier} from '../core/bulk';
 import {isGameSpeedEnabled, sanitizeGameSpeed} from '../core/speed';
 import type {
   CameraMode,
@@ -71,6 +72,10 @@ export interface BoxOpenResult {
   heroId: HeroId;
   isNew: boolean;
   shardsGained: number;
+  totalOpened?: number;
+  newCount?: number;
+  dupCount?: number;
+  bonusShards?: number;
 }
 
 let toastSeq = 1;
@@ -364,6 +369,19 @@ export function useGameEngine() {
     });
   }, [updateSave]);
 
+  const cycleBulkMultiplier = useCallback(() => {
+    updateSave((prev) => {
+      const current = sanitizeBulkMultiplier(prev.settings.bulkMultiplier);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          bulkMultiplier: nextBulkMultiplier(current),
+        },
+      };
+    });
+  }, [updateSave]);
+
   const setLanguage = useCallback((language: Language) => setSetting('language', language), [setSetting]);
   const setTheme = useCallback((theme: ThemeId) => setSetting('theme', theme), [setSetting]);
   const setCameraMode = useCallback((mode: CameraMode) => setSetting('cameraMode', mode), [setSetting]);
@@ -471,6 +489,7 @@ export function useGameEngine() {
     setSetting,
     setGameSpeed,
     toggleGameSpeedEnabled,
+    cycleBulkMultiplier,
     setLanguage,
     setTheme,
     setCameraMode,

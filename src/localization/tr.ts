@@ -732,4 +732,16 @@ export const TR: Record<string, string> = {
   loot_bg_equipped: 'kuşanıldı',
   loot_bg_sold: 'satıldı',
   loot_bg_vaulted: 'kasada',
+  // Bulk Multiplier & Quick Box Open
+  bulk_mult_label: 'İşlem Çarpanı',
+  bulk_max: 'Tümü',
+  box_open_5: "5'li Kahraman Sandığı Aç",
+  box_open_10: "10'lu Kahraman Sandığı Aç",
+  box_open_15: "15'li Kahraman Sandığı Aç",
+  box_open_20: "20'li Kahraman Sandığı Aç",
+  box_batch_opened: 'sandık açıldı',
+  box_batch_new: 'yeni',
+  box_batch_dup: 'kopya',
+  box_batch_bonus: 'bonus parça',
+  pet_bulk_label: 'Yükseltme Çarpanı',
 };

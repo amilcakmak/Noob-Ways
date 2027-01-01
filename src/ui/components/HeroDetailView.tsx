@@ -23,6 +23,7 @@ import {
 import {BALANCE, skillNodeUpgradeCost} from '../../config/balance';
 import {HERO_DEFINITIONS, HERO_IDS} from '../../config/heroes';
 import {PET_DEFINITIONS} from '../../config/pets';
+import {computeHeroLevelUpBatch, sanitizeBulkMultiplier} from '../../core/bulk';
 import type {EquipSlot, EquipmentItem, HeroId} from '../../core/types';
 import {formatCompact} from '../../core/utils';
 import {
@@ -36,6 +37,7 @@ import {
 import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
 import {RARITY_COLORS} from '../../themes';
+import {BulkMultiplierButton} from './BulkMultiplierButton';
 import {HeroShowcase, PetGlyph} from './HeroShowcase';
 
 const LEFT_SLOTS: EquipSlot[] = ['helmet', 'necklace', 'chest', 'gloves'];
@@ -76,6 +78,8 @@ export const HeroDetailView: React.FC<Props> = ({
   const calc = computeHeroStats(hero, save);
   const power = getHeroPower(hero, save);
   const lvlCheck = canLevelUpHero(hero, save.economy.currencies.gold);
+  const bulkMult = sanitizeBulkMultiplier(save.settings.bulkMultiplier);
+  const lvlBatch = computeHeroLevelUpBatch(hero, save.economy.currencies.gold, bulkMult);
   const starCheck = canUpgradeStar(hero, save.economy.currencies.gold);
   const resetInfo = getSkillResetRefund(hero);
   const inParty = save.party.includes(heroId);
@@ -458,14 +462,19 @@ export const HeroDetailView: React.FC<Props> = ({
                     }}
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => engine.levelUpHero(heroId)}
-                  disabled={!lvlCheck.ok}
-                  className="nw-btn-primary w-full py-3 rounded-xl text-xs font-mono-num mt-1"
-                >
-                  {t(lang, 'level_up')} · {formatCompact(lvlCheck.goldCost)}g
-                </button>
+                <div className="flex items-center gap-2 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => engine.levelUpHero(heroId, bulkMult)}
+                    disabled={lvlBatch.count <= 0}
+                    className="nw-btn-primary flex-1 min-w-0 py-3 rounded-xl text-xs font-mono-num whitespace-nowrap"
+                  >
+                    {t(lang, 'level_up')}
+                    {lvlBatch.count > 1 ? ` +${lvlBatch.count}` : ''} ·{' '}
+                    {formatCompact(lvlBatch.count > 0 ? lvlBatch.totalGold : lvlCheck.goldCost)}g
+                  </button>
+                  <BulkMultiplierButton engine={engine} lang={lang} className="py-3 min-h-[40px]" />
+                </div>
               </div>
             )}
           </div>
