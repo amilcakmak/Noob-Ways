@@ -15,6 +15,10 @@ const config: CapacitorConfig = {
     AdMob: {
       // AndroidManifest.xml also declares com.google.android.gms.ads.APPLICATION_ID
     },
+    CapacitorUpdater: {
+      autoUpdate: false,
+      statsUrl: '',
+    },
   },
 };
 

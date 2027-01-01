@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Cloud,
   Database,
+  Download,
   Palette,
   ScrollText,
   Settings,
@@ -29,6 +30,7 @@ import {adProvider} from '../../ads/adService';
 import type {GraphicsQuality, QuestCategory} from '../../core/types';
 import {formatCompact, formatDuration} from '../../core/utils';
 import type {useGameEngine} from '../../hooks/useGameEngine';
+import type {OtaUpdaterState} from '../../hooks/useOtaUpdater';
 import {getEquippedItemIds, getResolvedAutoSellRules} from '../../inventory/inventorySystem';
 import {t} from '../../localization';
 import {buildFarmPlannerSummary} from '../../progression/farmPlanner';
@@ -50,16 +52,18 @@ export type MoreSection =
   | 'profile'
   | 'settings';
 
-type SettingsGroupKey = 'display' | 'loot' | 'cloud' | 'data';
+type SettingsGroupKey = 'display' | 'loot' | 'updates' | 'cloud' | 'data';
 
 export const MoreScreen: React.FC<{
   engine: ReturnType<typeof useGameEngine>;
+  ota?: OtaUpdaterState;
   section?: MoreSection;
   onSectionChange?: (section: MoreSection) => void;
   questCat?: QuestCategory;
   onQuestCatChange?: (cat: QuestCategory) => void;
 }> = ({
   engine,
+  ota,
   section: controlledSection,
   onSectionChange,
   questCat: controlledQuestCat,
@@ -83,6 +87,7 @@ export const MoreScreen: React.FC<{
   const [openGroups, setOpenGroups] = useState<Record<SettingsGroupKey, boolean>>({
     display: true,
     loot: false,
+    updates: false,
     cloud: false,
     data: false,
   });
@@ -1165,6 +1170,95 @@ export const MoreScreen: React.FC<{
                 </div>
               )}
             </div>
+
+            {/* Group 3.5: App Updates (OTA Live Updates + 3D Voxel Preview) */}
+            {ota && (
+              <div className="nw-panel rounded-2xl overflow-hidden">
+                {renderCollapsibleHeader(
+                  'updates',
+                  Download,
+                  t(lang, 'ota_group_title'),
+                  `v${ota.currentVersion} · ${
+                    ota.status === 'checking'
+                      ? t(lang, 'ota_checking')
+                      : ota.status === 'downloading'
+                        ? `${Math.round(ota.progressPct)}%`
+                        : ota.status === 'ready'
+                          ? t(lang, 'ota_ready_title')
+                          : ota.status === 'upToDate'
+                            ? t(lang, 'ota_up_to_date')
+                            : ota.status === 'error'
+                              ? t(lang, 'ota_error')
+                              : t(lang, 'ota_current_version')
+                  }`,
+                )}
+                {openGroups.updates && (
+                  <div
+                    className="px-4 pb-4 pt-3 border-t space-y-2.5"
+                    style={{borderColor: 'var(--nw-border)'}}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'ota_current_version')}</span>
+                      <span className="font-mono-num font-bold" style={{color: 'var(--nw-accent)'}}>
+                        v{ota.currentVersion}
+                      </span>
+                    </div>
+
+                    {ota.lastCheckedAt && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span style={{color: 'var(--nw-text-muted)'}}>{t(lang, 'ota_last_check')}</span>
+                        <span className="font-mono-num" style={{color: 'var(--nw-text-muted)'}}>
+                          {new Date(ota.lastCheckedAt).toLocaleTimeString(lang === 'tr' ? 'tr-TR' : 'en-US', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    )}
+
+                    <p className="text-[11px] leading-relaxed" style={{color: 'var(--nw-text-muted)'}}>
+                      {!ota.isNativeOta
+                        ? t(lang, 'ota_web_note')
+                        : !ota.manifestConfigured
+                          ? t(lang, 'ota_manifest_missing')
+                          : ota.status === 'downloading'
+                            ? `${t(lang, 'ota_downloading')} (${Math.round(ota.progressPct)}%)`
+                            : ota.status === 'error' && ota.errorMessage
+                              ? `${t(lang, 'ota_error')}: ${ota.errorMessage}`
+                              : ota.status === 'upToDate'
+                                ? t(lang, 'ota_up_to_date')
+                                : ota.status === 'ready' && ota.availableRelease
+                                  ? `${t(lang, 'ota_ready_title')}: v${ota.availableRelease.version}`
+                                  : t(lang, 'ota_updating_sub')}
+                    </p>
+
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        disabled={ota.status === 'checking' || ota.status === 'downloading'}
+                        onClick={async () => {
+                          const res = await ota.checkForUpdates({manual: true});
+                          if (res === 'upToDate') engine.pushToast(t(lang, 'ota_up_to_date'), 'heal');
+                          else if (res === 'error') engine.pushToast(t(lang, 'ota_error'), 'danger');
+                          else if (res === 'unsupported') engine.pushToast(t(lang, 'ota_web_note'), 'info');
+                        }}
+                        className="nw-btn-primary w-full min-h-[42px] rounded-xl text-[11px] font-semibold"
+                      >
+                        {ota.status === 'checking' ? t(lang, 'ota_checking') : t(lang, 'ota_check_btn')}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={ota.openPreview}
+                        className="nw-btn-secondary w-full min-h-[42px] rounded-xl text-[11px] font-semibold"
+                      >
+                        {t(lang, 'ota_preview_btn')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Group 4: Save & Data */}
             <div className="nw-panel rounded-2xl overflow-hidden">

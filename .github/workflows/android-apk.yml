@@ -61,6 +61,8 @@ jobs:
           VITE_ADMOB_BANNER_ID: ${{ secrets.VITE_ADMOB_BANNER_ID || 'ca-app-pub-7522304463981205/8720365480' }}
           VITE_ADMOB_TESTING: ${{ github.event.inputs.admob_testing || 'true' }}
           VITE_ENABLE_DEBUG_PANEL: ${{ github.event.inputs.VITE_ENABLE_DEBUG_PANEL || 'true' }}
+          VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
+          VITE_APP_VERSION: 1.0.0
         run: |
           npm run build
           npx cap sync android

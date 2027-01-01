@@ -1,0 +1,119 @@
+name: Publish OTA Web Bundle
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'android/**'
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+    inputs:
+      force_update:
+        description: 'Force users onto this update immediately (major update)'
+        required: false
+        default: false
+        type: boolean
+      min_supported_version:
+        description: 'Optional minimum version required before forcing update'
+        required: false
+        default: ''
+        type: string
+      notes_tr:
+        description: 'Short Turkish release notes'
+        required: false
+        default: 'Performans iyileştirmeleri ve içerik güncellemeleri.'
+        type: string
+      notes_en:
+        description: 'Short English release notes'
+        required: false
+        default: 'Performance improvements and content updates.'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Compute release version
+        id: ver
+        run: |
+          VERSION="$(date -u +%Y.%m.%d)-b${{ github.run_number }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=ota-$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run typecheck & unit tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: Build web bundle
+        env:
+          VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
+          VITE_ADMOB_APP_ID: ${{ secrets.VITE_ADMOB_APP_ID || 'ca-app-pub-7522304463981205~6666891094' }}
+          VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: ${{ secrets.VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN || 'ca-app-pub-7522304463981205/5714928198' }}
+          VITE_ADMOB_REWARDED_ID: ${{ secrets.VITE_ADMOB_REWARDED_ID || '' }}
+          VITE_ADMOB_APP_OPEN_ID: ${{ secrets.VITE_ADMOB_APP_OPEN_ID || 'ca-app-pub-7522304463981205/3645655283' }}
+          VITE_ADMOB_BANNER_ID: ${{ secrets.VITE_ADMOB_BANNER_ID || 'ca-app-pub-7522304463981205/8720365480' }}
+          VITE_ADMOB_TESTING: ${{ secrets.VITE_ADMOB_TESTING || 'true' }}
+          VITE_ENABLE_DEBUG_PANEL: ${{ secrets.VITE_ENABLE_DEBUG_PANEL || 'false' }}
+        run: npm run build
+
+      - name: Package dist.zip and ota-manifest.json
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          REPO: ${{ github.repository }}
+          FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
+          MIN_VERSION: ${{ github.event.inputs.min_supported_version || '' }}
+          NOTES_TR: ${{ github.event.inputs.notes_tr || 'Yeni iyileştirmeler ve içerik güncellemeleri hazır.' }}
+          NOTES_EN: ${{ github.event.inputs.notes_en || 'New improvements and content updates are ready.' }}
+        run: |
+          mkdir -p ota-out
+          (cd dist && zip -qr ../ota-out/dist.zip .)
+          SHA256="$(sha256sum ota-out/dist.zip | awk '{print $1}')"
+          SIZE_BYTES="$(wc -c < ota-out/dist.zip | tr -d ' ')"
+          ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/dist.zip"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node -e '
+            const fs = require("fs");
+            const manifest = {
+              version: process.env.VERSION,
+              zipUrl: process.env.ZIP_URL,
+              sha256: process.env.SHA256,
+              sizeBytes: Number(process.env.SIZE_BYTES),
+              forceUpdate: process.env.FORCE_UPDATE === "true",
+              minSupportedVersion: process.env.MIN_VERSION || undefined,
+              notesTr: process.env.NOTES_TR,
+              notesEn: process.env.NOTES_EN,
+              publishedAt: process.env.PUBLISHED_AT,
+            };
+            fs.writeFileSync("ota-out/ota-manifest.json", JSON.stringify(manifest, null, 2));
+          '
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            ota-out/dist.zip \
+            ota-out/ota-manifest.json \
+            --latest \
+            --title "OTA Update ${{ steps.ver.outputs.version }}" \
+            --notes "${{ github.event.inputs.notes_tr || 'Otomatik web güncelleme paketi.' }}"

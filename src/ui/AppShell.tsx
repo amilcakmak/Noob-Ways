@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Castle, Maximize2, Menu, ScrollText, Shield, Swords, Users, X} from 'lucide-react';
 import type {HeroId, QuestCategory} from '../core/types';
 import {useGameEngine} from '../hooks/useGameEngine';
+import {useOtaUpdater} from '../hooks/useOtaUpdater';
 import {t} from '../localization';
 import {getClaimableQuestCount} from '../progression/questSystem';
 import {DungeonViewport} from './components/DungeonViewport';
@@ -16,6 +17,8 @@ import {PvPWorldOverlay} from './components/PvPWorldOverlay';
 import {QuestsPanel} from './components/QuestsPanel';
 import {ResourceBar} from './components/ResourceBar';
 import {TutorialOverlay} from './components/TutorialOverlay';
+import {UpdatePromptModal} from './components/UpdatePromptModal';
+import {UpdatingScreen} from './components/UpdatingScreen';
 import {EquipmentScreen} from './screens/EquipmentScreen';
 import {HeroesScreen} from './screens/HeroesScreen';
 import {MoreScreen, type MoreSection} from './screens/MoreScreen';
@@ -26,6 +29,7 @@ type TabId = 'dungeon' | 'heroes' | 'equipment' | 'pvp' | 'more';
 
 export const AppShell: React.FC = () => {
   const engine = useGameEngine();
+  const ota = useOtaUpdater();
   const [tab, setTab] = useState<TabId>('dungeon');
   const [moreSection, setMoreSection] = useState<MoreSection>('overview');
   const [questCat, setQuestCat] = useState<QuestCategory>('main');
@@ -171,7 +175,7 @@ export const AppShell: React.FC = () => {
           <div className={tab === 'dungeon' ? 'w-full h-full' : 'hidden'}>
             <DungeonViewport
               engine={engine}
-              paused={Boolean(engine.pvpAdventure) || isLootDeckVisible}
+              paused={Boolean(engine.pvpAdventure) || isLootDeckVisible || ota.updatingScreenVisible}
               questsOpen={questsFloatingOpen}
               onToggleQuests={() => setQuestsFloatingOpen((prev) => !prev)}
               onInspectHero={handleInspectHeroFromBattle}
@@ -252,6 +256,7 @@ export const AppShell: React.FC = () => {
           {tab === 'more' && (
             <MoreScreen
               engine={engine}
+              ota={ota}
               section={moreSection}
               onSectionChange={setMoreSection}
               questCat={questCat}
@@ -399,8 +404,16 @@ export const AppShell: React.FC = () => {
       {engine.pvpChestModal && <PvPChestOverlay engine={engine} />}
 
       {/* Centralized Swipeable Loot Card Deck Overlay (only visible during clean dungeon battle) */}
-      {isLootDeckVisible && (
+      {isLootDeckVisible && !ota.updatingScreenVisible && (
         <LootCardDeckOverlay engine={engine} />
+      )}
+
+      {/* Optional Background-Downloaded OTA Update Prompt */}
+      <UpdatePromptModal ota={ota} lang={lang} />
+
+      {/* Full-Screen Live Minecraft-Style Voxel Chunk Updating / Preview Screen */}
+      {ota.updatingScreenVisible && (
+        <UpdatingScreen ota={ota} partyIds={save.party} lang={lang} />
       )}
     </div>
   );
