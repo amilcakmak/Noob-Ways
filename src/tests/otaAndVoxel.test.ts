@@ -1,13 +1,19 @@
 import {describe, expect, it} from 'vitest';
 import {
   compareVersions,
+  deriveGitHubReleasesApiUrl,
   formatBytes,
   formatDisplayVersion,
+  formatRelativeReleaseTime,
   isUpdateAvailable,
   isUpdateMandatory,
+  parseGitHubReleases,
   parseOtaManifest,
 } from '../ota/otaLogic';
-import {extractLatestChangelog} from '../../scripts/extract-changelog.mjs';
+import {
+  extractLatestChangelog,
+  resolveUniqueOtaVersion,
+} from '../../scripts/extract-changelog.mjs';
 import {
   VOXEL_BIOMES,
   infectionWaveDistance,
@@ -145,6 +151,102 @@ describe('OTA version comparison and manifest validation', () => {
     expect(extracted.notesEn).toContain('Added new mode.');
     expect(extracted.releaseBody).toContain('## v1.2.0 - 2027-02-15');
     expect(extracted.releaseBody).not.toContain('Eski sürüm.');
+  });
+
+  it('guarantees strictly unique version strings with -bN suffixes when prior releases exist', () => {
+    // Unused base version passes straight through
+    expect(resolveUniqueOtaVersion('1.2.0', ['ota-v1.1.0-2027-01-01'], 5)).toBe('1.2.0');
+
+    // Existing base version triggers -bN suffix
+    expect(resolveUniqueOtaVersion('1.1.0', ['ota-v1.1.0-2027-01-01'], 4)).toBe('1.1.0-b4');
+
+    // Existing -bN builds & legacy -rN tags always advance strictly higher
+    expect(
+      resolveUniqueOtaVersion(
+        '1.1.0',
+        ['ota-v1.1.0-2027-01-01', 'ota-v1.1.0-b9-2027-01-02', 'ota-v1.1.0-2027-01-02-r12'],
+        10,
+      ),
+    ).toBe('1.1.0-b13');
+
+    // Deterministic SemVer ordering with -bN suffixes
+    expect(compareVersions('1.1.0-b1', '1.1.0')).toBeGreaterThan(0);
+    expect(compareVersions('1.1.0-b10', '1.1.0-b2')).toBeGreaterThan(0);
+    expect(compareVersions('1.1.1', '1.1.0-b99')).toBeGreaterThan(0);
+  });
+
+  it('formats relative release timestamps in both English and Turkish', () => {
+    const now = Date.parse('2027-01-01T14:00:00Z');
+    expect(formatRelativeReleaseTime('2027-01-01T13:59:45Z', 'en', now)).toBe(
+      'update released just now',
+    );
+    expect(formatRelativeReleaseTime('2027-01-01T13:53:00Z', 'en', now)).toBe(
+      'update released 7 minutes ago',
+    );
+    expect(formatRelativeReleaseTime('2027-01-01T13:53:00Z', 'tr', now)).toBe(
+      'güncelleme 7 dakika önce yayınlandı',
+    );
+    expect(formatRelativeReleaseTime('2027-01-01T12:00:00Z', 'en', now)).toBe(
+      'update released 2 hours ago',
+    );
+    expect(formatRelativeReleaseTime('2026-12-29T14:00:00Z', 'tr', now)).toBe(
+      'güncelleme 3 gün önce yayınlandı',
+    );
+    expect(formatRelativeReleaseTime('invalid-date', 'en', now)).toBe('');
+  });
+
+  it('derives GitHub Releases API URLs and parses deduplicated newest-first release lists (max 10)', () => {
+    expect(
+      deriveGitHubReleasesApiUrl(
+        'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
+      ),
+    ).toBe('https://api.github.com/repos/amilcakmak/Noob-Ways/releases?per_page=20');
+    expect(deriveGitHubReleasesApiUrl('https://example.com/ota.json')).toBeNull();
+    expect(
+      deriveGitHubReleasesApiUrl(
+        'https://example.com/ota.json',
+        'https://custom.example/releases',
+      ),
+    ).toBe('https://custom.example/releases');
+
+    const rawReleases = Array.from({length: 12}, (_, i) => ({
+      tag_name: `ota-v1.1.0-b${i + 1}-2027-01-01`,
+      name: `v1.1.0-b${i + 1} - 2027-01-01`,
+      published_at: new Date(Date.parse('2027-01-01T10:00:00Z') + i * 60_000).toISOString(),
+      draft: false,
+      prerelease: false,
+      body: '### Türkçe Notlar\n- **Hız** iyileşti.\n\n### English Notes\n- Speed improved.',
+      assets: [
+        {
+          name: 'dist.zip',
+          size: 1_200_000 + i * 1000,
+          browser_download_url: `https://github.com/amilcakmak/Noob-Ways/releases/download/ota-v1.1.0-b${i + 1}/dist.zip`,
+        },
+        {
+          name: 'ota-manifest.json',
+          size: 512,
+          browser_download_url: `https://github.com/amilcakmak/Noob-Ways/releases/download/ota-v1.1.0-b${i + 1}/ota-manifest.json`,
+        },
+      ],
+    }));
+
+    // Add a duplicate version & a draft release that must be filtered out
+    rawReleases.push({
+      ...rawReleases[0],
+      draft: true,
+    });
+    rawReleases.push({
+      ...rawReleases[11],
+      tag_name: 'ota-v1.1.0-b12-dup-2027-01-01',
+    });
+
+    const parsed = parseGitHubReleases(rawReleases, 10);
+    expect(parsed.length).toBe(10);
+    expect(parsed[0].version).toBe('1.1.0-b12');
+    expect(parsed[9].version).toBe('1.1.0-b3');
+    expect(parsed[0].notesTr).toBe('Hız iyileşti.');
+    expect(parsed[0].notesEn).toBe('Speed improved.');
+    expect(parsed[0].manifestUrl).toContain('ota-manifest.json');
   });
 });
 

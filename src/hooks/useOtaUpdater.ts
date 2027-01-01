@@ -1,17 +1,20 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   OTA_CURRENT_VERSION,
+  OTA_HISTORY_LIMIT,
   OTA_MANIFEST_URL,
   OTA_STARTUP_DELAY_MS,
   OTA_STORAGE_KEY_DEFERRED,
   type OtaManifest,
+  type OtaReleaseEntry,
   type OtaStatus,
 } from '../ota/otaConfig';
-import {isUpdateAvailable, isUpdateMandatory} from '../ota/otaLogic';
+import {compareVersions, isUpdateAvailable, isUpdateMandatory} from '../ota/otaLogic';
 import {
   applyOtaBundle,
   downloadOtaBundle,
   fetchOtaManifest,
+  fetchOtaReleaseHistory,
   getActiveBundleVersion,
   isNativeOtaSupported,
   notifyOtaAppReady,
@@ -22,6 +25,10 @@ export interface OtaUpdaterState {
   status: OtaStatus;
   currentVersion: string;
   availableRelease: OtaManifest | null;
+  releaseHistory: OtaReleaseEntry[];
+  historyLoading: boolean;
+  historyError: string | null;
+  selectedVersion: string | null;
   progressPct: number;
   isForced: boolean;
   previewMode: boolean;
@@ -33,6 +40,9 @@ export interface OtaUpdaterState {
   promptVisible: boolean;
   updatingScreenVisible: boolean;
   checkForUpdates: (opts?: {manual?: boolean}) => Promise<OtaStatus>;
+  refreshReleaseHistory: () => Promise<OtaReleaseEntry[]>;
+  selectRelease: (version: string) => void;
+  installRelease: (entry: OtaReleaseEntry) => Promise<boolean>;
   applyReadyUpdate: () => Promise<void>;
   deferUpdate: () => void;
   openPreview: () => void;
@@ -63,6 +73,10 @@ export function useOtaUpdater(): OtaUpdaterState {
   const [status, setStatus] = useState<OtaStatus>('idle');
   const [currentVersion, setCurrentVersion] = useState<string>(OTA_CURRENT_VERSION);
   const [availableRelease, setAvailableRelease] = useState<OtaManifest | null>(null);
+  const [releaseHistory, setReleaseHistory] = useState<OtaReleaseEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [progressPct, setProgressPct] = useState(0);
   const [isForced, setIsForced] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
@@ -72,6 +86,8 @@ export function useOtaUpdater(): OtaUpdaterState {
 
   const readyBundleIdRef = useRef<string | null>(null);
   const checkingRef = useRef(false);
+  const installingRef = useRef(false);
+  const historyLoadingRef = useRef(false);
   const previewTimerRef = useRef<number | null>(null);
 
   const applyReadyUpdate = useCallback(async () => {
@@ -86,6 +102,75 @@ export function useOtaUpdater(): OtaUpdaterState {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to apply update.');
     }
   }, [isNativeOta]);
+
+  const refreshReleaseHistory = useCallback(async (): Promise<OtaReleaseEntry[]> => {
+    if (!manifestConfigured) {
+      setReleaseHistory([]);
+      setHistoryError(null);
+      return [];
+    }
+    if (historyLoadingRef.current) return releaseHistory;
+    historyLoadingRef.current = true;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const entries = await fetchOtaReleaseHistory(OTA_MANIFEST_URL, undefined, OTA_HISTORY_LIMIT);
+      setReleaseHistory(entries);
+      setLastCheckedAt(Date.now());
+      setSelectedVersion((prev) => {
+        if (prev && entries.some((e) => e.version === prev)) return prev;
+        return entries[0]?.version ?? null;
+      });
+      return entries;
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : 'Failed to load release history.');
+      return [];
+    } finally {
+      historyLoadingRef.current = false;
+      setHistoryLoading(false);
+    }
+  }, [manifestConfigured, releaseHistory]);
+
+  const selectRelease = useCallback((version: string) => {
+    setSelectedVersion(version);
+  }, []);
+
+  const installRelease = useCallback(async (entry: OtaReleaseEntry): Promise<boolean> => {
+    if (!isNativeOta || installingRef.current) return false;
+    if (compareVersions(entry.version, currentVersion) === 0) return false;
+    installingRef.current = true;
+    setErrorMessage(null);
+    setIsForced(false);
+
+    try {
+      // Reuse already-downloaded bundle if it matches the selected version exactly
+      const cached = readReadyBundleCache();
+      if (cached && cached.version === entry.version) {
+        readyBundleIdRef.current = cached.bundleId;
+        setProgressPct(100);
+        setStatus('applying');
+        await applyOtaBundle(cached.bundleId);
+        return true;
+      }
+
+      setProgressPct(0);
+      setStatus('downloading');
+      const downloaded = await downloadOtaBundle(entry, (pct) => {
+        setProgressPct(pct);
+      });
+      readyBundleIdRef.current = downloaded.bundleId;
+      setCurrentVersion(entry.version);
+      setStatus('applying');
+      await applyOtaBundle(downloaded.bundleId);
+      return true;
+    } catch (err) {
+      setStatus('error');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to install selected version.');
+      return false;
+    } finally {
+      installingRef.current = false;
+    }
+  }, [currentVersion, isNativeOta]);
 
   const checkForUpdates = useCallback(async (opts?: {manual?: boolean}): Promise<OtaStatus> => {
     if (checkingRef.current) return status;
@@ -104,7 +189,11 @@ export function useOtaUpdater(): OtaUpdaterState {
       }
 
       setStatus('checking');
-      const manifest = await fetchOtaManifest();
+      // Refresh selectable release history alongside checking the latest manifest
+      const [manifest] = await Promise.all([
+        fetchOtaManifest(),
+        refreshReleaseHistory(),
+      ]);
       setLastCheckedAt(Date.now());
 
       if (!manifest || !isUpdateAvailable(activeVer, manifest)) {
@@ -165,7 +254,7 @@ export function useOtaUpdater(): OtaUpdaterState {
     } finally {
       checkingRef.current = false;
     }
-  }, [isNativeOta, manifestConfigured, status]);
+  }, [isNativeOta, manifestConfigured, refreshReleaseHistory, status]);
 
   // Confirm app readiness early so Capgo doesn't roll back, then run silent background check
   useEffect(() => {
@@ -240,6 +329,10 @@ export function useOtaUpdater(): OtaUpdaterState {
     status,
     currentVersion,
     availableRelease,
+    releaseHistory,
+    historyLoading,
+    historyError,
+    selectedVersion,
     progressPct,
     isForced,
     previewMode,
@@ -251,6 +344,9 @@ export function useOtaUpdater(): OtaUpdaterState {
     promptVisible,
     updatingScreenVisible,
     checkForUpdates,
+    refreshReleaseHistory,
+    selectRelease,
+    installRelease,
     applyReadyUpdate,
     deferUpdate,
     openPreview,

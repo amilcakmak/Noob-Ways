@@ -12,6 +12,12 @@ export interface OtaManifest {
   publishedAt?: string;
 }
 
+export interface OtaReleaseEntry extends OtaManifest {
+  tagName?: string;
+  manifestUrl?: string;
+  source?: 'api' | 'manifest';
+}
+
 export type OtaStatus =
   | 'idle'
   | 'checking'
@@ -41,6 +47,14 @@ export const OTA_CURRENT_RELEASE_DATE: string =
 export const OTA_MANIFEST_URL: string =
   typeof env.VITE_OTA_MANIFEST_URL === 'string' ? env.VITE_OTA_MANIFEST_URL.trim() : '';
 
+/**
+ * Optional override URL for GitHub Releases history API.
+ * When blank, derived automatically from OTA_MANIFEST_URL.
+ */
+export const OTA_RELEASES_API_URL: string =
+  typeof env.VITE_OTA_RELEASES_API_URL === 'string' ? env.VITE_OTA_RELEASES_API_URL.trim() : '';
+
+export const OTA_HISTORY_LIMIT = 10;
 export const OTA_STARTUP_DELAY_MS = 1800;
 export const OTA_REQUEST_TIMEOUT_MS = 10_000;
 export const OTA_STORAGE_KEY_DEFERRED = 'noobsways_ota_deferred_version';

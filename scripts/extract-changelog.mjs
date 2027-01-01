@@ -71,6 +71,92 @@ export function extractLatestChangelog(changelogText, fallbackVersion = '1.0.0',
   };
 }
 
+/**
+ * Extracts a normalized version token (e.g. "1.1.0" or "1.1.0-b42") from a raw
+ * version string, displayVersion, or GitHub release tag such as
+ * "ota-v1.1.0-2027-01-01-r42" or "ota-v1.1.0-b5-2027-01-01".
+ */
+export function extractVersionToken(input) {
+  const raw = String(input ?? '').trim();
+  if (!raw) return null;
+  const tagBuildMatch = raw.match(/(?:^|[^0-9a-z])v?(\d+\.\d+\.\d+)-b(\d+)(?:[^0-9]|$)/i);
+  if (tagBuildMatch) {
+    return `${tagBuildMatch[1]}-b${Number.parseInt(tagBuildMatch[2], 10)}`;
+  }
+  const tagRunMatch = raw.match(/(?:^|[^0-9a-z])v?(\d+\.\d+\.\d+)-\d{4}-\d{2}-\d{2}-r(\d+)(?:[^0-9]|$)/i);
+  if (tagRunMatch) {
+    return `${tagRunMatch[1]}-b${Number.parseInt(tagRunMatch[2], 10)}`;
+  }
+  const coreMatch = raw.match(/(?:^|[^0-9a-z])v?(\d+\.\d+\.\d+)(?:[^0-9]|$)/i);
+  if (coreMatch) return coreMatch[1];
+  return null;
+}
+
+/**
+ * Guarantees that every published OTA version is strictly unique against existing
+ * releases. If `baseVersion` (e.g. "1.1.0") already exists or already has "-bN"
+ * builds, returns `${core}-b${nextBuild}` where `nextBuild` strictly exceeds every
+ * previously published build suffix for that core version.
+ */
+export function resolveUniqueOtaVersion(baseVersion, existingVersions = [], runNumber = 0) {
+  const cleanBase = String(baseVersion ?? '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('-', 2)[0]
+    .trim();
+  const core = /^\d+\.\d+\.\d+$/.test(cleanBase) ? cleanBase : '1.0.0';
+
+  const usedExact = new Set();
+  let coreExists = false;
+  let maxBuild = 0;
+
+  for (const item of existingVersions) {
+    const token = extractVersionToken(item);
+    if (!token) continue;
+    usedExact.add(token);
+    if (token === core) {
+      coreExists = true;
+    } else if (token.startsWith(`${core}-b`)) {
+      coreExists = true;
+      const num = Number.parseInt(token.slice(core.length + 2), 10);
+      if (Number.isFinite(num) && num > maxBuild) maxBuild = num;
+    }
+  }
+
+  if (!coreExists && !usedExact.has(core)) {
+    return core;
+  }
+
+  const parsedRun = Number.parseInt(String(runNumber ?? 0), 10);
+  let nextBuild = Number.isFinite(parsedRun) && parsedRun > maxBuild ? parsedRun : maxBuild + 1;
+  if (nextBuild < 1) nextBuild = 1;
+
+  let candidate = `${core}-b${nextBuild}`;
+  while (usedExact.has(candidate)) {
+    nextBuild += 1;
+    candidate = `${core}-b${nextBuild}`;
+  }
+  return candidate;
+}
+
+function parseExistingVersionsEnv(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed.map((v) => String(v));
+    } catch {
+      // Fallback to line splitting below
+    }
+  }
+  return trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
 // CLI mode when executed directly by GitHub Actions or local shell
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = process.cwd();
@@ -79,9 +165,24 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const changelogText = fs.existsSync(changelogPath)
     ? fs.readFileSync(changelogPath, 'utf8')
     : '';
-  const result = extractLatestChangelog(changelogText, pkg.version);
+  const extracted = extractLatestChangelog(changelogText, pkg.version);
+  const existingVersions = parseExistingVersionsEnv(process.env.EXISTING_OTA_VERSIONS || '');
+  const runNumber = Number.parseInt(process.env.GITHUB_RUN_NUMBER || '0', 10) || 0;
+  const uniqueVersion = resolveUniqueOtaVersion(extracted.version, existingVersions, runNumber);
+  const displayVersion = `v${uniqueVersion} - ${extracted.releaseDate}`;
+  const releaseTag = `ota-v${uniqueVersion}-${extracted.releaseDate}`;
+  const result = {
+    ...extracted,
+    baseVersion: extracted.version,
+    version: uniqueVersion,
+    displayVersion,
+    tag: releaseTag,
+    releaseBody: extracted.releaseBody.replace(
+      `## v${extracted.version} - ${extracted.releaseDate}`,
+      `## ${displayVersion}`,
+    ),
+  };
 
-  // Use package.json version if explicitly higher or keep synchronized
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -96,9 +197,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
           fs.appendFileSync(outFile, `${k}=${val}\n`);
         }
       };
+      write('base_version', result.baseVersion);
       write('version', result.version);
       write('release_date', result.releaseDate);
       write('display_version', result.displayVersion);
+      write('tag', result.tag);
       write('notes_tr', result.notesTr);
       write('notes_en', result.notesEn);
       write('release_body', result.releaseBody);

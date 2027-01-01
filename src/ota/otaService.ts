@@ -2,12 +2,19 @@ import {Capacitor, CapacitorHttp} from '@capacitor/core';
 import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {
   OTA_CURRENT_VERSION,
+  OTA_HISTORY_LIMIT,
   OTA_MANIFEST_URL,
+  OTA_RELEASES_API_URL,
   OTA_REQUEST_TIMEOUT_MS,
   OTA_STORAGE_KEY_READY,
   type OtaManifest,
+  type OtaReleaseEntry,
 } from './otaConfig';
-import {parseOtaManifest} from './otaLogic';
+import {
+  deriveGitHubReleasesApiUrl,
+  parseGitHubReleases,
+  parseOtaManifest,
+} from './otaLogic';
 
 export interface ReadyBundleRecord {
   version: string;
@@ -65,10 +72,9 @@ export function writeReadyBundleCache(record: ReadyBundleRecord | null): void {
   }
 }
 
-export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<OtaManifest | null> {
-  if (!manifestUrl) return null;
-  const sep = manifestUrl.includes('?') ? '&' : '?';
-  const bustedUrl = `${manifestUrl}${sep}t=${Date.now()}`;
+async function fetchJsonGet(url: string): Promise<unknown> {
+  const sep = url.includes('?') ? '&' : '?';
+  const bustedUrl = `${url}${sep}t=${Date.now()}`;
 
   // Use native HTTP on Android/iOS so GitHub Releases 302 redirects to
   // objects.githubusercontent.com never fail with WebView CORS errors.
@@ -85,8 +91,7 @@ export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`HTTP ${res.status}`);
     }
-    const payload = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    return parseOtaManifest(payload);
+    return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   }
 
   const controller = new AbortController();
@@ -95,22 +100,72 @@ export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<
     const res = await fetch(bustedUrl, {
       method: 'GET',
       cache: 'no-store',
+      headers: {Accept: 'application/json'},
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    const json: unknown = await res.json();
-    return parseOtaManifest(json);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
   } finally {
     window.clearTimeout(timer);
   }
 }
 
+export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<OtaManifest | null> {
+  if (!manifestUrl) return null;
+  try {
+    const json = await fetchJsonGet(manifestUrl);
+    return parseOtaManifest(json);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches up to the last 10 published OTA releases from GitHub Releases API,
+ * falling back gracefully to the single latest ota-manifest.json if the API is
+ * unavailable or rate-limited.
+ */
+export async function fetchOtaReleaseHistory(
+  manifestUrl = OTA_MANIFEST_URL,
+  explicitApiUrl = OTA_RELEASES_API_URL,
+  limit = OTA_HISTORY_LIMIT,
+): Promise<OtaReleaseEntry[]> {
+  const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
+  if (apiUrl) {
+    try {
+      const payload = await fetchJsonGet(apiUrl);
+      const entries = parseGitHubReleases(payload, limit);
+      if (entries.length > 0) return entries;
+    } catch {
+      // Fallback to single latest manifest below
+    }
+  }
+
+  const latest = await fetchOtaManifest(manifestUrl);
+  if (!latest) return [];
+  return [{...latest, source: 'manifest'}];
+}
+
 export async function downloadOtaBundle(
-  manifest: OtaManifest,
+  manifest: OtaManifest | OtaReleaseEntry,
   onProgress: (percent: number) => void,
 ): Promise<ReadyBundleRecord> {
   if (!isNativeOtaSupported()) {
     throw new Error('Native OTA updates require the Android app.');
+  }
+
+  // Enrich API-sourced release entry with its per-release manifest SHA-256 checksum when available
+  let targetManifest: OtaManifest = manifest;
+  if (!manifest.sha256 && 'manifestUrl' in manifest && manifest.manifestUrl) {
+    const enriched = await fetchOtaManifest(manifest.manifestUrl);
+    if (enriched) {
+      targetManifest = {
+        ...manifest,
+        sha256: enriched.sha256,
+        sizeBytes: enriched.sizeBytes ?? manifest.sizeBytes,
+        zipUrl: enriched.zipUrl || manifest.zipUrl,
+      };
+    }
   }
 
   const handle = await CapacitorUpdater.addListener('updaterEvent', (evt) => {
@@ -124,13 +179,13 @@ export async function downloadOtaBundle(
 
   try {
     const info = await CapacitorUpdater.download({
-      url: manifest.zipUrl,
-      version: manifest.version,
-      checksum: manifest.sha256,
+      url: targetManifest.zipUrl,
+      version: targetManifest.version,
+      checksum: targetManifest.sha256,
     });
     onProgress(100);
     const record: ReadyBundleRecord = {
-      version: manifest.version,
+      version: targetManifest.version,
       bundleId: info.id,
     };
     writeReadyBundleCache(record);

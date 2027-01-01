@@ -1,4 +1,5 @@
-import type {OtaManifest} from './otaConfig';
+import type {OtaManifest, OtaReleaseEntry} from './otaConfig';
+import type {Language} from '../core/types';
 
 /**
  * Compares version strings supporting semver (e.g., "1.2.3", "v1.2.3")
@@ -24,8 +25,8 @@ export function compareVersions(a: string, b: string): number {
   }
 
   if (buildA === buildB) return 0;
-  const bNumA = Number.parseInt(buildA.replace(/\D+/g, ''), 10);
-  const bNumB = Number.parseInt(buildB.replace(/\D+/g, ''), 10);
+  const bNumA = buildA ? Number.parseInt(buildA.replace(/\D+/g, ''), 10) : 0;
+  const bNumB = buildB ? Number.parseInt(buildB.replace(/\D+/g, ''), 10) : 0;
   if (Number.isFinite(bNumA) && Number.isFinite(bNumB) && bNumA !== bNumB) {
     return bNumA > bNumB ? 1 : -1;
   }
@@ -122,4 +123,210 @@ export function formatBytes(bytes?: number): string {
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb.toFixed(0)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * Formats a release timestamp relative to `nowMs` in the active UI language.
+ * Examples:
+ *  - en: "update released 7 minutes ago"
+ *  - tr: "güncelleme 7 dakika önce yayınlandı"
+ */
+export function formatRelativeReleaseTime(
+  publishedAt?: string,
+  lang: Language = 'en',
+  nowMs = Date.now(),
+): string {
+  if (!publishedAt) return '';
+  const ts = Date.parse(publishedAt);
+  if (!Number.isFinite(ts)) return '';
+
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) {
+    return lang === 'tr' ? 'güncelleme az önce yayınlandı' : 'update released just now';
+  }
+
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    if (lang === 'tr') return `güncelleme ${diffMin} dakika önce yayınlandı`;
+    return `update released ${diffMin} ${diffMin === 1 ? 'minute' : 'minutes'} ago`;
+  }
+
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    if (lang === 'tr') return `güncelleme ${diffHr} saat önce yayınlandı`;
+    return `update released ${diffHr} ${diffHr === 1 ? 'hour' : 'hours'} ago`;
+  }
+
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) {
+    if (lang === 'tr') return `güncelleme ${diffDay} gün önce yayınlandı`;
+    return `update released ${diffDay} ${diffDay === 1 ? 'day' : 'days'} ago`;
+  }
+
+  const diffMo = Math.floor(diffDay / 30);
+  if (diffMo < 12) {
+    if (lang === 'tr') return `güncelleme ${diffMo} ay önce yayınlandı`;
+    return `update released ${diffMo} ${diffMo === 1 ? 'month' : 'months'} ago`;
+  }
+
+  const diffYr = Math.floor(diffDay / 365);
+  if (lang === 'tr') return `güncelleme ${diffYr} yıl önce yayınlandı`;
+  return `update released ${diffYr} ${diffYr === 1 ? 'year' : 'years'} ago`;
+}
+
+/**
+ * Derives the public GitHub Releases API endpoint from a GitHub release asset URL.
+ * Example:
+ *  https://github.com/owner/repo/releases/latest/download/ota-manifest.json
+ *  -> https://api.github.com/repos/owner/repo/releases?per_page=20
+ */
+export function deriveGitHubReleasesApiUrl(
+  manifestUrl: string,
+  explicitApiUrl?: string,
+): string | null {
+  const custom = explicitApiUrl?.trim() ?? '';
+  if (custom) {
+    try {
+      const parsed = new URL(custom);
+      if (parsed.protocol === 'https:') return custom;
+    } catch {
+      return null;
+    }
+  }
+  const url = manifestUrl?.trim() ?? '';
+  if (!url) return null;
+  const match = url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\//i);
+  if (!match) return null;
+  const owner = match[1];
+  const repo = match[2];
+  return `https://api.github.com/repos/${owner}/${repo}/releases?per_page=20`;
+}
+
+function extractReleaseVersionFromTag(tag: string, name: string): {version: string; releaseDate?: string} | null {
+  const sources = [tag, name];
+  for (const s of sources) {
+    const raw = String(s ?? '').trim();
+    if (!raw) continue;
+    const dateMatch = raw.match(/(\d{4}-\d{2}-\d{2})/);
+    const releaseDate = dateMatch ? dateMatch[1] : undefined;
+
+    const buildMatch = raw.match(/v?(\d+\.\d+\.\d+-b\d+)/i);
+    if (buildMatch) return {version: buildMatch[1], releaseDate};
+
+    const legacyRunMatch = raw.match(/v?(\d+\.\d+\.\d+)-\d{4}-\d{2}-\d{2}-r(\d+)/i);
+    if (legacyRunMatch) {
+      return {version: `${legacyRunMatch[1]}-b${Number.parseInt(legacyRunMatch[2], 10)}`, releaseDate};
+    }
+
+    const coreMatch = raw.match(/v?(\d+\.\d+\.\d+)/i);
+    if (coreMatch) return {version: coreMatch[1], releaseDate};
+  }
+  return null;
+}
+
+function extractSectionBullets(body: string, pattern: string): string | undefined {
+  const subMatch = new RegExp(`^###\\s+${pattern}\\s*$`, 'mi').exec(body);
+  if (!subMatch) return undefined;
+  const rest = body.slice(subMatch.index + subMatch[0].length);
+  const nextSub = /^###\s+/m.exec(rest);
+  const chunk = (nextSub ? rest.slice(0, nextSub.index) : rest).trim();
+  const lines = chunk
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('- ') || l.startsWith('* '))
+    .map((l) => l.slice(2).replace(/\*\*/g, '').replace(/`/g, '').trim());
+  if (lines.length === 0) return undefined;
+  const joined = lines.join(' • ');
+  return joined.length > 260 ? `${joined.slice(0, 257).trim()}…` : joined;
+}
+
+function isSafeHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    return new URL(raw.trim()).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parses a GitHub Releases API array into up to `limit` clean, deduplicated,
+ * newest-first OtaReleaseEntry records containing valid HTTPS dist.zip assets.
+ */
+export function parseGitHubReleases(raw: unknown, limit = 10): OtaReleaseEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: OtaReleaseEntry[] = [];
+  const seenVersions = new Set<string>();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rel = item as Record<string, unknown>;
+    if (rel.draft === true || rel.prerelease === true) continue;
+
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const zipAsset = assets.find(
+      (a): a is Record<string, unknown> =>
+        Boolean(a && typeof a === 'object' && (a as Record<string, unknown>).name === 'dist.zip'),
+    );
+    if (!zipAsset || !isSafeHttpsUrl(zipAsset.browser_download_url)) continue;
+
+    const manifestAsset = assets.find(
+      (a): a is Record<string, unknown> =>
+        Boolean(a && typeof a === 'object' && (a as Record<string, unknown>).name === 'ota-manifest.json'),
+    );
+    const manifestUrl =
+      manifestAsset && isSafeHttpsUrl(manifestAsset.browser_download_url)
+        ? manifestAsset.browser_download_url.trim()
+        : undefined;
+
+    const tagName = typeof rel.tag_name === 'string' ? rel.tag_name.trim() : '';
+    const relName = typeof rel.name === 'string' ? rel.name.trim() : '';
+    const parsedVer = extractReleaseVersionFromTag(tagName, relName);
+    if (!parsedVer) continue;
+    if (seenVersions.has(parsedVer.version)) continue;
+    seenVersions.add(parsedVer.version);
+
+    const publishedAt =
+      typeof rel.published_at === 'string'
+        ? rel.published_at.trim()
+        : typeof rel.created_at === 'string'
+          ? rel.created_at.trim()
+          : undefined;
+    const fallbackDate = publishedAt && /^\d{4}-\d{2}-\d{2}/.test(publishedAt)
+      ? publishedAt.slice(0, 10)
+      : undefined;
+    const releaseDate = parsedVer.releaseDate ?? fallbackDate;
+
+    const body = typeof rel.body === 'string' ? rel.body : '';
+    const notesTr = extractSectionBullets(body, 'Türkçe Notlar|Turkish Notes');
+    const notesEn = extractSectionBullets(body, 'English Notes|İngilizce Notlar');
+    const sizeBytes =
+      typeof zipAsset.size === 'number' && Number.isFinite(zipAsset.size) && zipAsset.size > 0
+        ? Math.floor(zipAsset.size)
+        : undefined;
+
+    entries.push({
+      version: parsedVer.version,
+      releaseDate,
+      displayVersion: relName || formatDisplayVersion(parsedVer.version, releaseDate),
+      zipUrl: zipAsset.browser_download_url.trim(),
+      sizeBytes,
+      forceUpdate: false,
+      notesTr,
+      notesEn,
+      publishedAt,
+      tagName: tagName || undefined,
+      manifestUrl,
+      source: 'api',
+    });
+  }
+
+  entries.sort((a, b) => {
+    const tA = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+    const tB = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+    if (Number.isFinite(tA) && Number.isFinite(tB) && tA !== tB) return tB - tA;
+    return compareVersions(b.version, a.version);
+  });
+
+  return entries.slice(0, Math.max(1, limit));
 }

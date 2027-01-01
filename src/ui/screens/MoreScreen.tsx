@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   Activity,
   BarChart3,
@@ -34,7 +34,12 @@ import type {OtaUpdaterState} from '../../hooks/useOtaUpdater';
 import {getEquippedItemIds, getResolvedAutoSellRules} from '../../inventory/inventorySystem';
 import {t} from '../../localization';
 import {OTA_CURRENT_RELEASE_DATE} from '../../ota/otaConfig';
-import {formatDisplayVersion} from '../../ota/otaLogic';
+import {
+  compareVersions,
+  formatBytes,
+  formatDisplayVersion,
+  formatRelativeReleaseTime,
+} from '../../ota/otaLogic';
 import {buildFarmPlannerSummary} from '../../progression/farmPlanner';
 import {getClaimableQuestCount} from '../../progression/questSystem';
 import {getRuneTreeTotalRanks} from '../../progression/runeTreeSystem';
@@ -95,8 +100,30 @@ export const MoreScreen: React.FC<{
     cloud: false,
     data: false,
   });
+  const [otaNowMs, setOtaNowMs] = useState(() => Date.now());
+  const historyAutoFetchedRef = useRef(false);
 
   const {user: cloudUser, configured: firebaseConfigured} = useFirebase();
+
+  useEffect(() => {
+    if (!openGroups.updates || !ota) return;
+    setOtaNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setOtaNowMs(Date.now());
+    }, 30_000);
+
+    if (
+      ota.manifestConfigured &&
+      !historyAutoFetchedRef.current &&
+      ota.releaseHistory.length === 0 &&
+      !ota.historyLoading
+    ) {
+      historyAutoFetchedRef.current = true;
+      void ota.refreshReleaseHistory();
+    }
+
+    return () => window.clearInterval(timer);
+  }, [openGroups.updates, ota]);
 
   const toggleGroup = (key: SettingsGroupKey) => {
     setOpenGroups((prev) => ({...prev, [key]: !prev[key]}));
@@ -1291,6 +1318,154 @@ export const MoreScreen: React.FC<{
                       >
                         {t(lang, 'ota_preview_btn')}
                       </button>
+                    </div>
+
+                    {/* Selectable Last 10 Published OTA Releases with relative timestamps */}
+                    <div
+                      className="pt-3 border-t space-y-2"
+                      style={{borderColor: 'var(--nw-border)'}}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-display font-bold" style={{color: 'var(--nw-text)'}}>
+                          {t(lang, 'ota_history_title')}
+                        </span>
+                        {ota.releaseHistory.length > 0 && (
+                          <span className="font-mono-num text-[10px]" style={{color: 'var(--nw-text-muted)'}}>
+                            {ota.releaseHistory.length}
+                          </span>
+                        )}
+                      </div>
+
+                      {ota.historyLoading && ota.releaseHistory.length === 0 ? (
+                        <p className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                          {t(lang, 'ota_history_loading')}
+                        </p>
+                      ) : ota.historyError && ota.releaseHistory.length === 0 ? (
+                        <p className="text-[11px]" style={{color: 'var(--nw-danger)'}}>
+                          {t(lang, 'ota_history_error')}
+                        </p>
+                      ) : ota.releaseHistory.length === 0 ? (
+                        <p className="text-[11px]" style={{color: 'var(--nw-text-muted)'}}>
+                          {ota.manifestConfigured
+                            ? t(lang, 'ota_history_empty')
+                            : t(lang, 'ota_manifest_missing')}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="nw-scroll max-h-[260px] space-y-1.5 pr-1">
+                            {ota.releaseHistory.map((rel) => {
+                              const cmp = compareVersions(rel.version, ota.currentVersion);
+                              const isCurrent = cmp === 0;
+                              const isNewer = cmp > 0;
+                              const isSelected = ota.selectedVersion === rel.version;
+                              const relTime = formatRelativeReleaseTime(rel.publishedAt, lang, otaNowMs);
+                              const sizeLabel = formatBytes(rel.sizeBytes);
+                              const note =
+                                lang === 'tr'
+                                  ? rel.notesTr || rel.notesEn
+                                  : rel.notesEn || rel.notesTr;
+                              const badgeLabel = isCurrent
+                                ? t(lang, 'ota_badge_current')
+                                : isNewer
+                                  ? t(lang, 'ota_badge_new')
+                                  : t(lang, 'ota_badge_older');
+                              const badgeColor = isCurrent
+                                ? 'var(--nw-accent)'
+                                : isNewer
+                                  ? 'var(--nw-heal)'
+                                  : 'var(--nw-text-muted)';
+
+                              return (
+                                <button
+                                  key={rel.version}
+                                  type="button"
+                                  onClick={() => ota.selectRelease(rel.version)}
+                                  className="w-full text-left rounded-xl p-2.5 border transition-colors"
+                                  style={{
+                                    backgroundColor: isSelected
+                                      ? 'var(--nw-magic-soft)'
+                                      : 'var(--nw-bg-elevated)',
+                                    borderColor: isSelected
+                                      ? 'var(--nw-border-strong)'
+                                      : 'var(--nw-border)',
+                                  }}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono-num text-[11px] font-bold truncate" style={{color: 'var(--nw-text)'}}>
+                                      {formatDisplayVersion(rel.version, rel.releaseDate, rel.displayVersion)}
+                                    </span>
+                                    <span
+                                      className="text-[10px] font-semibold shrink-0"
+                                      style={{color: badgeColor}}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-2 mt-0.5 text-[10px]" style={{color: 'var(--nw-text-muted)'}}>
+                                    <span className="truncate">
+                                      {relTime || rel.releaseDate || ''}
+                                    </span>
+                                    {sizeLabel && (
+                                      <span className="font-mono-num shrink-0">{sizeLabel}</span>
+                                    )}
+                                  </div>
+
+                                  {note && (
+                                    <p
+                                      className="text-[10px] leading-snug mt-1 line-clamp-2"
+                                      style={{color: 'var(--nw-text-muted)'}}
+                                    >
+                                      {note}
+                                    </p>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {(() => {
+                            const selectedEntry = ota.releaseHistory.find(
+                              (e) => e.version === ota.selectedVersion,
+                            );
+                            if (!selectedEntry) return null;
+                            const cmp = compareVersions(selectedEntry.version, ota.currentVersion);
+                            const isCurrent = cmp === 0;
+                            const isOlder = cmp < 0;
+                            const isBusy =
+                              ota.status === 'downloading' || ota.status === 'applying';
+                            const btnLabel = isBusy
+                              ? `${t(lang, 'ota_downloading')} (${Math.round(ota.progressPct)}%)`
+                              : isCurrent
+                                ? t(lang, 'ota_installed_selected')
+                                : isOlder
+                                  ? `${t(lang, 'ota_rollback_selected')} (v${selectedEntry.version})`
+                                  : `${t(lang, 'ota_install_selected')} (v${selectedEntry.version})`;
+
+                            return (
+                              <button
+                                type="button"
+                                disabled={isCurrent || isBusy}
+                                onClick={async () => {
+                                  if (!ota.isNativeOta) {
+                                    engine.pushToast(t(lang, 'ota_install_native_only'), 'info');
+                                    return;
+                                  }
+                                  const ok = await ota.installRelease(selectedEntry);
+                                  if (!ok) engine.pushToast(t(lang, 'ota_error'), 'danger');
+                                }}
+                                className={
+                                  isOlder
+                                    ? 'nw-btn-secondary w-full min-h-[40px] rounded-xl text-[11px] font-semibold'
+                                    : 'nw-btn-primary w-full min-h-[40px] rounded-xl text-[11px] font-semibold'
+                                }
+                              >
+                                {btnLabel}
+                              </button>
+                            );
+                          })()}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
