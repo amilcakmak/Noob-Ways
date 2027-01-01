@@ -63,6 +63,7 @@ export const MoreScreen: React.FC<{
   onSectionChange?: (section: MoreSection) => void;
   questCat?: QuestCategory;
   onQuestCatChange?: (cat: QuestCategory) => void;
+  onPreviewBiomeShift?: () => void;
 }> = ({
   engine,
   ota,
@@ -70,6 +71,7 @@ export const MoreScreen: React.FC<{
   onSectionChange,
   questCat: controlledQuestCat,
   onQuestCatChange,
+  onPreviewBiomeShift,
 }) => {
   const {save} = engine;
   const lang = save.settings.language;
@@ -854,6 +856,39 @@ export const MoreScreen: React.FC<{
                         {t(lang, 'theme_quartz')}
                       </button>
                     </div>
+                  </div>
+
+                  {/* Open Voxel World / Classic Boxed Dungeon instant toggle */}
+                  <div className="space-y-1.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>
+                    <div className="font-semibold">{t(lang, 'set_world_mode')}</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => engine.setSetting('dungeonWorldMode', 'voxel')}
+                        className={(save.settings.dungeonWorldMode ?? 'voxel') === 'voxel' ? 'nw-btn-primary min-h-[40px] rounded-xl text-[11px] whitespace-nowrap' : 'nw-btn-secondary min-h-[40px] rounded-xl text-[11px] whitespace-nowrap'}
+                      >
+                        {t(lang, 'world_mode_voxel')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engine.setSetting('dungeonWorldMode', 'classic')}
+                        className={save.settings.dungeonWorldMode === 'classic' ? 'nw-btn-primary min-h-[40px] rounded-xl text-[11px] whitespace-nowrap' : 'nw-btn-secondary min-h-[40px] rounded-xl text-[11px] whitespace-nowrap'}
+                      >
+                        {t(lang, 'world_mode_classic')}
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-snug" style={{color: 'var(--nw-text-muted)'}}>
+                      {t(lang, 'world_mode_desc')}
+                    </p>
+                    {onPreviewBiomeShift && (save.settings.dungeonWorldMode ?? 'voxel') === 'voxel' && (
+                      <button
+                        type="button"
+                        onClick={onPreviewBiomeShift}
+                        className="nw-btn-secondary w-full min-h-[40px] rounded-xl text-[11px] font-semibold"
+                      >
+                        {t(lang, 'world_preview_biome')}
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between">

@@ -767,5 +767,11 @@ export const EN: Record<string, string> = {
   ota_updating_sub: 'Your heroes are exploring shifting lands while new content loads.',
   ota_biome_infecting: 'Infection spreading',
   ota_last_check: 'Last check',
+  // Open Voxel World Dungeon
+  set_world_mode: 'Dungeon World',
+  world_mode_voxel: 'Open Voxel',
+  world_mode_classic: 'Classic Box',
+  world_mode_desc: 'Classic boxed dungeon is safely backed up; switch anytime to compare.',
+  world_preview_biome: 'Preview Biome Shift (Meteor / Ice / Spore)',
 };
 

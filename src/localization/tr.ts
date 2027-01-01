@@ -767,5 +767,11 @@ export const TR: Record<string, string> = {
   ota_updating_sub: 'Yeni içerikler hazırlanırken kahramanların yeni bölgeleri keşfediyor.',
   ota_biome_infecting: 'Enfeksiyon yayılıyor',
   ota_last_check: 'Son kontrol',
+  // Open Voxel World Dungeon
+  set_world_mode: 'Zindan Dünyası',
+  world_mode_voxel: 'Açık Voxel',
+  world_mode_classic: 'Klasik Kutu',
+  world_mode_desc: 'Eski kutu zindan yedeklidir; buradan anında karşılaştırıp geçebilirsiniz.',
+  world_preview_biome: 'Biyom Geçişini Önizle (Meteor / Buz / Spor)',
 };
 

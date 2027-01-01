@@ -63,6 +63,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
       particlesEnabled: true,
       showDamageNumbers: true,
       showUnitHealthBars: true,
+      dungeonWorldMode: 'voxel',
       showCombatLog: true,
       gameSpeed: 1,
       gameSpeedEnabled: false,

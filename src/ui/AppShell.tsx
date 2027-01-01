@@ -36,6 +36,7 @@ export const AppShell: React.FC = () => {
   const [questsFloatingOpen, setQuestsFloatingOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<HeroId | null>(null);
+  const [biomePreviewSignal, setBiomePreviewSignal] = useState(0);
   const {save, loaded} = engine;
   const lang = save.settings.language;
   const isQuartz = save.settings.theme === 'quartz';
@@ -180,6 +181,7 @@ export const AppShell: React.FC = () => {
               onToggleQuests={() => setQuestsFloatingOpen((prev) => !prev)}
               onInspectHero={handleInspectHeroFromBattle}
               onOpenProfile={handleOpenProfile}
+              biomePreviewSignal={biomePreviewSignal}
             />
           </div>
 
@@ -261,6 +263,10 @@ export const AppShell: React.FC = () => {
               onSectionChange={setMoreSection}
               questCat={questCat}
               onQuestCatChange={setQuestCat}
+              onPreviewBiomeShift={() => {
+                setBiomePreviewSignal((n) => n + 1);
+                handleSelectTab('dungeon');
+              }}
             />
           )}
 

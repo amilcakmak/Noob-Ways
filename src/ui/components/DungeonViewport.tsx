@@ -24,6 +24,7 @@ import type {useGameEngine} from '../../hooks/useGameEngine';
 import {t} from '../../localization';
 import {getClaimableQuestCount} from '../../progression/questSystem';
 import {DungeonSceneController, type ButterflyAnchor, type ProjectedLabel} from '../../rendering/dungeonScene';
+import {VoxelDungeonSceneController} from '../../rendering/voxelDungeonScene';
 import {HERO_DEFINITIONS} from '../../config/heroes';
 import {BossHudBar} from './BossHudBar';
 import {HeroPortrait} from './HeroPortrait';
@@ -48,6 +49,7 @@ export const DungeonViewport: React.FC<{
   onToggleQuests?: () => void;
   onInspectHero?: (heroId: HeroId) => void;
   onOpenProfile?: () => void;
+  biomePreviewSignal?: number;
 }> = ({
   engine,
   compactMode = false,
@@ -56,11 +58,14 @@ export const DungeonViewport: React.FC<{
   onToggleQuests,
   onInspectHero,
   onOpenProfile,
+  biomePreviewSignal = 0,
 }) => {
   const {save, combat} = engine;
   const lang = save.settings.language;
+  const worldMode = save.settings.dungeonWorldMode ?? 'voxel';
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const controllerRef = useRef<DungeonSceneController | null>(null);
+  const controllerRef = useRef<DungeonSceneController | VoxelDungeonSceneController | null>(null);
+  const lastPreviewSignalRef = useRef(0);
   const labelsRef = useRef<ProjectedLabel[]>([]);
   const lastEvtIdRef = useRef(0);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
@@ -69,31 +74,49 @@ export const DungeonViewport: React.FC<{
   const [butterflyAnchor, setButterflyAnchor] = useState<ButterflyAnchor | null>(null);
   const [butterflyModalOpen, setButterflyModalOpen] = useState(false);
 
-  // Initialize Three.js scene once in stable container
+  // Initialize selected 3D scene controller (Open Voxel World or Classic Boxed Dungeon)
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const ctrl = new DungeonSceneController({
+    const opts = {
       container: el,
       theme: save.settings.theme,
       quality: save.settings.quality,
       particlesEnabled: save.settings.particlesEnabled,
-      onProjectedLabels: (next) => {
+      onProjectedLabels: (next: ProjectedLabel[]) => {
         labelsRef.current = next;
         setLabels(next);
       },
-      onButterflyAnchor: (anchor) => {
+      onButterflyAnchor: (anchor: ButterflyAnchor | null) => {
         setButterflyAnchor(anchor);
       },
-    });
+    };
+    const ctrl =
+      worldMode === 'classic'
+        ? new DungeonSceneController(opts)
+        : new VoxelDungeonSceneController(opts);
     controllerRef.current = ctrl;
+    // Immediately hydrate current combat & pet state after switching modes
+    ctrl.setActivePet(save.activePetId);
+    ctrl.setCameraConfig(save.settings.cameraMode, save.settings.autoCameraTransition, save.settings.cameraZoom);
+    ctrl.syncCombat(combat);
     return () => {
       ctrl.dispose();
       controllerRef.current = null;
     };
-    // Intentionally mounted once so state updates never tear down WebGL context
+    // Re-mount cleanly only when switching between Voxel and Classic worlds
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [worldMode]);
+
+  // Trigger dramatic sky-impact biome shift preview when requested from Settings
+  useEffect(() => {
+    if (biomePreviewSignal <= lastPreviewSignalRef.current) return;
+    lastPreviewSignalRef.current = biomePreviewSignal;
+    const ctrl = controllerRef.current;
+    if (ctrl && 'triggerBiomeShiftPreview' in ctrl) {
+      ctrl.triggerBiomeShiftPreview();
+    }
+  }, [biomePreviewSignal]);
 
   // Push live theme, quality, particles, pet, camera & combat state into scene controller
   useEffect(() => {

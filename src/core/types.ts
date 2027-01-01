@@ -660,6 +660,7 @@ export interface SettingsState {
   particlesEnabled: boolean;
   showDamageNumbers: boolean;
   showUnitHealthBars?: boolean;
+  dungeonWorldMode?: 'voxel' | 'classic';
   showCombatLog: boolean;
   gameSpeed: number;
   gameSpeedEnabled?: boolean;
