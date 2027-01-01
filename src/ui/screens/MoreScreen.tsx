@@ -1540,11 +1540,11 @@ export const MoreScreen: React.FC<{
                                 {ota.diagnostics.manifestUrl || '(empty)'}
                               </div>
                             </div>
-                            {ota.diagnostics.releasesApiUrl && (
+                            {ota.diagnostics.historyUrl && (
                               <div className="space-y-0.5 pt-1 border-t" style={{borderColor: 'var(--nw-border)'}}>
-                                <div>{t(lang, 'ota_diag_api_url')}</div>
+                                <div>{t(lang, 'ota_diag_history_url')}</div>
                                 <div className="break-all text-[9px] leading-snug" style={{color: 'var(--nw-text)'}}>
-                                  {ota.diagnostics.releasesApiUrl}
+                                  {ota.diagnostics.historyUrl}
                                 </div>
                               </div>
                             )}

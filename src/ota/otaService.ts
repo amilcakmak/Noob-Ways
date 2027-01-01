@@ -3,6 +3,7 @@ import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {
   OTA_CURRENT_VERSION,
   OTA_HISTORY_LIMIT,
+  OTA_HISTORY_URL,
   OTA_MANIFEST_SOURCE,
   OTA_MANIFEST_URL,
   OTA_MAX_DIAGNOSTIC_LOGS,
@@ -18,7 +19,9 @@ import {
 import {
   appendDiagnosticLog,
   deriveGitHubReleasesApiUrl,
+  deriveOtaHistoryUrl,
   parseGitHubReleases,
+  parseOtaHistory,
   parseOtaManifest,
   resolveActiveBundleVersion,
 } from './otaLogic';
@@ -36,7 +39,7 @@ export interface OtaManifestFetchResult {
 export interface OtaReleaseHistoryResult {
   entries: OtaReleaseEntry[];
   error: string | null;
-  source: 'api' | 'manifest' | 'none';
+  source: 'r2' | 'api' | 'manifest' | 'none';
 }
 
 type LogListener = (logs: OtaDiagnosticLog[]) => void;
@@ -93,15 +96,22 @@ export function subscribeOtaLogs(listener: LogListener): () => void {
   };
 }
 
+function resolveHistoryUrlForDiag(): string {
+  return (
+    deriveOtaHistoryUrl(OTA_MANIFEST_URL, OTA_HISTORY_URL) ??
+    deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ??
+    ''
+  );
+}
+
 export function createInitialDiagnostics(): OtaBundleDiagnostics {
-  const releasesApiUrl = deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ?? '';
   return {
     bundleId: isNativeOtaSupported() ? 'checking...' : 'web',
     bundleVersion: OTA_CURRENT_VERSION,
     nativeVersion: isNativeOtaSupported() ? 'unknown' : 'web',
     activeVersion: OTA_CURRENT_VERSION,
     manifestUrl: OTA_MANIFEST_URL,
-    releasesApiUrl,
+    historyUrl: resolveHistoryUrlForDiag(),
     manifestSource: OTA_MANIFEST_SOURCE,
   };
 }
@@ -131,7 +141,7 @@ export async function notifyOtaAppReady(): Promise<void> {
 }
 
 export async function getActiveBundleInfo(): Promise<OtaBundleDiagnostics> {
-  const releasesApiUrl = deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ?? '';
+  const historyUrl = resolveHistoryUrlForDiag();
   if (!isNativeOtaSupported()) {
     return {
       bundleId: 'web',
@@ -139,7 +149,7 @@ export async function getActiveBundleInfo(): Promise<OtaBundleDiagnostics> {
       nativeVersion: 'web',
       activeVersion: OTA_CURRENT_VERSION,
       manifestUrl: OTA_MANIFEST_URL,
-      releasesApiUrl,
+      historyUrl,
       manifestSource: OTA_MANIFEST_SOURCE,
     };
   }
@@ -161,7 +171,7 @@ export async function getActiveBundleInfo(): Promise<OtaBundleDiagnostics> {
       nativeVersion,
       activeVersion,
       manifestUrl: OTA_MANIFEST_URL,
-      releasesApiUrl,
+      historyUrl,
       manifestSource: OTA_MANIFEST_SOURCE,
     };
   } catch (err) {
@@ -172,7 +182,7 @@ export async function getActiveBundleInfo(): Promise<OtaBundleDiagnostics> {
       nativeVersion: 'unknown',
       activeVersion: OTA_CURRENT_VERSION,
       manifestUrl: OTA_MANIFEST_URL,
-      releasesApiUrl,
+      historyUrl,
       manifestSource: OTA_MANIFEST_SOURCE,
     };
   }
@@ -323,42 +333,62 @@ export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<
 }
 
 /**
- * Fetches up to the last 10 published OTA releases from GitHub Releases API,
- * falling back gracefully to the single latest ota-manifest.json if the API is
- * unavailable or rate-limited, while preserving the real error reason when both fail.
+ * Fetches up to the last 10 published OTA releases from Cloudflare R2 `ota-history.json`
+ * (or legacy GitHub Releases API when a github.com release manifest URL is configured),
+ * falling back to the single latest `ota-manifest.json` while preserving real errors.
  */
 export async function fetchOtaReleaseHistoryResult(
   manifestUrl = OTA_MANIFEST_URL,
   explicitApiUrl = OTA_RELEASES_API_URL,
   limit = OTA_HISTORY_LIMIT,
+  explicitHistoryUrl = OTA_HISTORY_URL,
 ): Promise<OtaReleaseHistoryResult> {
-  let apiError: string | null = null;
-  const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
-  if (apiUrl) {
+  let primaryError: string | null = null;
+
+  // 1. Primary path: Cloudflare R2 / HTTPS ota-history.json (no token, includes SHA-256)
+  const historyUrl = deriveOtaHistoryUrl(manifestUrl, explicitHistoryUrl);
+  if (historyUrl) {
     try {
-      const payload = await fetchJsonGet(apiUrl, 'history-api');
-      const entries = parseGitHubReleases(payload, limit);
+      const payload = await fetchJsonGet(historyUrl, 'history-r2');
+      const entries = parseOtaHistory(payload, limit);
       if (entries.length > 0) {
-        addOtaLog('info', 'history-api', `Loaded ${entries.length} release(s)`);
-        return {entries, error: null, source: 'api'};
+        addOtaLog('info', 'history-r2', `Loaded ${entries.length} release(s) from R2`);
+        return {entries, error: null, source: 'r2'};
       }
-      apiError = 'GitHub Releases API returned 0 valid OTA releases';
-      addOtaLog('warn', 'history-api', apiError);
+      primaryError = 'ota-history.json returned 0 valid OTA releases';
+      addOtaLog('warn', 'history-r2', primaryError);
     } catch (err) {
-      apiError = describeError(err);
-      addOtaLog('warn', 'history-api', `Fallback to manifest: ${apiError}`);
+      primaryError = describeError(err);
+      addOtaLog('warn', 'history-r2', `Fallback to manifest: ${primaryError}`);
     }
   } else {
-    addOtaLog('warn', 'history-api', 'Could not derive GitHub Releases API URL');
+    // 2. Legacy optional path: GitHub Releases API (when using a GitHub Release URL)
+    const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
+    if (apiUrl) {
+      try {
+        const payload = await fetchJsonGet(apiUrl, 'history-api');
+        const entries = parseGitHubReleases(payload, limit);
+        if (entries.length > 0) {
+          addOtaLog('info', 'history-api', `Loaded ${entries.length} release(s)`);
+          return {entries, error: null, source: 'api'};
+        }
+        primaryError = 'GitHub Releases API returned 0 valid OTA releases';
+        addOtaLog('warn', 'history-api', primaryError);
+      } catch (err) {
+        primaryError = describeError(err);
+        addOtaLog('warn', 'history-api', `Fallback to manifest: ${primaryError}`);
+      }
+    }
   }
 
+  // 3. Fallback: single latest ota-manifest.json
   const latest = await fetchOtaManifestResult(manifestUrl);
   if (latest.manifest) {
     addOtaLog('info', 'history', `Fallback loaded latest v${latest.manifest.version}`);
     return {entries: [{...latest.manifest, source: 'manifest'}], error: null, source: 'manifest'};
   }
 
-  const combinedError = latest.error || apiError || 'No OTA releases available';
+  const combinedError = latest.error || primaryError || 'No OTA releases available';
   return {entries: [], error: combinedError, source: 'none'};
 }
 

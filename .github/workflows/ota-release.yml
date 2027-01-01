@@ -1,4 +1,4 @@
-name: Publish OTA Web Bundle
+name: Publish OTA Web Bundle (Cloudflare R2)
 
 on:
   push:
@@ -33,7 +33,11 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  R2_BUCKET: ${{ vars.R2_BUCKET || 'ota-releases' }}
+  R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev' }}
 
 jobs:
   publish-ota:
@@ -51,37 +55,57 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Extract unique SemVer (-bN on collision), date & notes
-        id: ver
+      - name: Validate Cloudflare R2 Secrets
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          RELEASE_LIST="$(gh release list --limit 100 --json tagName,name || echo '[]')"
-          rm -f /tmp/prev-ota-manifest.json
-          gh release download --pattern ota-manifest.json --dir /tmp --clobber >/dev/null 2>&1 || true
-          PREV_MANIFEST_VER=""
-          if [ -f /tmp/ota-manifest.json ]; then
-            PREV_MANIFEST_VER="$(node -e "try{const m=JSON.parse(require('fs').readFileSync('/tmp/ota-manifest.json','utf8'));console.log(m.version||'');}catch{}")"
-          fi
-          export EXISTING_OTA_VERSIONS="$(node -e "
-            const list = JSON.parse(process.argv[1] || '[]');
-            const out = [];
-            for (const r of list) {
-              if (r && r.tagName) out.push(String(r.tagName));
-              if (r && r.name) out.push(String(r.name));
-            }
-            if (process.argv[2]) out.push(String(process.argv[2]));
-            console.log(JSON.stringify(out));
-          " "$RELEASE_LIST" "$PREV_MANIFEST_VER")"
-          node scripts/extract-changelog.mjs
-          # Safety double-check: guarantee release tag does not already exist
-          BASE_TAG="$(grep '^tag=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
-          if [ -n "$BASE_TAG" ] && gh release view "$BASE_TAG" >/dev/null 2>&1; then
-            echo "::error::Computed unique tag already exists: $BASE_TAG"
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "::error::Missing required GitHub Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY"
             exit 1
           fi
-          echo "Resolved unique release tag: $BASE_TAG"
+
+      - name: Install and configure rclone for Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+          fi
+          mkdir -p ~/.config/rclone
+          cat > ~/.config/rclone/rclone.conf <<EOF
+          [ota]
+          type = s3
+          provider = Cloudflare
+          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          acl = private
+          no_check_bucket = true
+          EOF
+
+      - name: Fetch existing R2 history & resolve unique SemVer (-bN on collision)
+        id: ver
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          rm -f /tmp/prev-ota-history.json /tmp/prev-ota-manifest.json
+          rclone copyto "ota:${R2_BUCKET}/ota-history.json" /tmp/prev-ota-history.json >/dev/null 2>&1 || true
+          rclone copyto "ota:${R2_BUCKET}/ota-manifest.json" /tmp/prev-ota-manifest.json >/dev/null 2>&1 || true
+          export EXISTING_OTA_VERSIONS="$(node --input-type=module -e "
+            import fs from 'node:fs';
+            import {collectKnownVersions} from './scripts/update-ota-history.mjs';
+            const readJson = (p) => { try { return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null; } catch { return null; } };
+            const versions = collectKnownVersions(readJson('/tmp/prev-ota-history.json'), readJson('/tmp/prev-ota-manifest.json'));
+            console.log(JSON.stringify(versions));
+          ")"
+          echo "Known R2 versions: $EXISTING_OTA_VERSIONS"
+          node scripts/extract-changelog.mjs
+          RESOLVED_VERSION="$(grep '^version=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
+          echo "Resolved unique OTA version: $RESOLVED_VERSION"
 
       - name: Run typecheck & unit tests
         run: |
@@ -92,7 +116,8 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
-          VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
+          VITE_OTA_MANIFEST_URL: ${{ env.R2_PUBLIC_BASE_URL }}/ota-manifest.json
+          VITE_OTA_HISTORY_URL: ${{ env.R2_PUBLIC_BASE_URL }}/ota-history.json
           VITE_ADMOB_APP_ID: ${{ secrets.VITE_ADMOB_APP_ID || 'ca-app-pub-7522304463981205~6666891094' }}
           VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: ${{ secrets.VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN || 'ca-app-pub-7522304463981205/5714928198' }}
           VITE_ADMOB_REWARDED_ID: ${{ secrets.VITE_ADMOB_REWARDED_ID || '' }}
@@ -102,13 +127,12 @@ jobs:
           VITE_ENABLE_DEBUG_PANEL: ${{ secrets.VITE_ENABLE_DEBUG_PANEL || 'false' }}
         run: npm run build
 
-      - name: Package dist.zip & validate ota-manifest.json
+      - name: Package dist.zip, validate ota-manifest.json & merge ota-history.json
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
           DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          REPO: ${{ github.repository }}
+          BASE_URL: ${{ env.R2_PUBLIC_BASE_URL }}
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
           MIN_VERSION: ${{ github.event.inputs.min_supported_version || '' }}
           OVERRIDE_NOTES_TR: ${{ github.event.inputs.notes_tr || '' }}
@@ -121,7 +145,8 @@ jobs:
           (cd dist && zip -qr ../ota-out/dist.zip . -x "assets/aistudio/*" "src/assets/*")
           export SHA256="$(sha256sum ota-out/dist.zip | awk '{print $1}')"
           export SIZE_BYTES="$(wc -c < ota-out/dist.zip | tr -d ' ')"
-          export ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/dist.zip"
+          export CLEAN_BASE_URL="${BASE_URL%/}"
+          export ZIP_URL="${CLEAN_BASE_URL}/releases/${VERSION}/dist.zip"
           export PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           node -e '
             const fs = require("fs");
@@ -140,7 +165,6 @@ jobs:
               notesEn,
               publishedAt: process.env.PUBLISHED_AT,
             };
-            // Strict validation: never publish an incomplete or malformed manifest
             if (!manifest.version || !/^\d+\.\d+\.\d+(-b\d+)?$/.test(manifest.version)) {
               throw new Error("Invalid manifest.version: " + manifest.version);
             }
@@ -157,19 +181,25 @@ jobs:
             fs.writeFileSync("ota-out/ota-manifest.json", out);
             console.log("Verified ota-manifest.json:\n" + out);
           '
+          node scripts/update-ota-history.mjs /tmp/prev-ota-history.json ota-out/ota-manifest.json ota-out/ota-history.json 10
 
-      - name: Write GitHub Release body
+      - name: Upload bundle, manifest & history to Cloudflare R2
         env:
-          RELEASE_BODY: ${{ steps.ver.outputs.release_body }}
-        run: printf '%s\n' "$RELEASE_BODY" > ota-out/release-notes.md
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          gh release create "${{ steps.ver.outputs.tag }}" \
-            ota-out/dist.zip \
-            ota-out/ota-manifest.json \
-            --latest \
-            --title "${{ steps.ver.outputs.display_version }}" \
-            --notes-file ota-out/release-notes.md
+          # 1. Versioned bundle is immutable and cached aggressively
+          rclone copyto ota-out/dist.zip "ota:${R2_BUCKET}/releases/${VERSION}/dist.zip" \
+            --header-upload "Content-Type: application/zip" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+          # 2. History list (last 10 releases with SHA-256) must never be cached stale
+          rclone copyto ota-out/ota-history.json "ota:${R2_BUCKET}/ota-history.json" \
+            --header-upload "Content-Type: application/json" \
+            --header-upload "Cache-Control: no-store"
+
+          # 3. Upload latest manifest LAST so clients never see a pointer before its zip & history exist
+          rclone copyto ota-out/ota-manifest.json "ota:${R2_BUCKET}/ota-manifest.json" \
+            --header-upload "Content-Type: application/json" \
+            --header-upload "Cache-Control: no-store"
+
+          echo "Published OTA v${VERSION} to ${R2_PUBLIC_BASE_URL}"

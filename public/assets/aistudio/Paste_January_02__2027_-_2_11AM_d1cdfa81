@@ -1,0 +1,584 @@
+amacım şu kanka 
+
+Private GitHub Repository
+        ↓ GitHub Actions
+Build + ota-manifest.json + dist.zip
+        ↓ rclone / Actions
+Cloudflare Pages veya R2
+        ↓ HTTPS
+Android OTA uygulaması
+
+The user is Turkish, speaking casually ("kanka" = bro). Goal: private GitHub repo → GitHub Actions build + ota-manifest.json + dist.zip → rclone/Actions → Cloudflare Pages or R2 → HTTPS → Android OTA app.
+
+They want guidance on which to use: Cloudflare Pages or R2, and how to set it up. Let me think about what's the best answer.
+
+Key considerations:
+
+OTA updates for Android: need a manifest JSON + zip file served over HTTPS with stable URLs.
+R2: object storage, S3-compatible, works great with rclone (rclone has native R2 backend). Public access via custom domain (r2.dev or custom domain). Good for large files, no build limits, no per-deployment URL churn.
+Pages: static hosting, has 25MB per-file limit... Actually Pages has a limit: max file size 25 MiB per asset. And 20,000 files per deployment. dist.zip could exceed 25MB. Also Pages deployments create new URLs each time — but production URL is stable. Pages Direct Upload via wrangler or API. rclone doesn't support Pages (no S3 API). So rclone → R2 is the natural fit.
+So recommendation: R2 + custom domain, because rclone supports R2 natively (S3-compatible), no 25MB file limit, and stable URLs. Pages is fine if the zip is small and you use wrangler.
+
+Let me check docs for R2 public access / custom domain, and Pages limits. Also check capability — R2 requires a subscription (r2_paid). Let me check the account entitlements for R2.
+
+Let me do: checkCapability R2, and search docs for R2 custom domain public access, and Pages limits.
+
+Let me also consider whether they want me to actually build something. They described an architecture. I should probably:
+
+Recommend R2 (with custom domain) as the OTA host.
+Give the concrete setup: bucket, custom domain, CORS, cache-control headers, GitHub Actions workflow with rclone, manifest structure.
+Offer to create the bucket + custom domain now.
+Let me gather facts first.
+
+Now let me check the account's zones so I can suggest a custom domain, and check whether R2 is enabled. Let me list zones and R2 buckets.
+
+Also check Pages limits for file size (25 MiB). Let me search docs for Pages limits.
+
+Let me do these in parallel: list zones, list R2 buckets, docs search Pages limits.
+
+The execute tool failed with "Unexpected token 'const'" — it expects an async arrow function. Let me retry with async () => { ... }.
+
+So: no zones on the account (zones: []), and R2 API returns 403 — the credential lacks R2 permissions (the credential-permissions list indeed doesn't include R2). So I can't create R2 buckets. I can create Pages projects (Pages — read and write).
+
+So the practical answer:
+
+Recommendation: R2 + custom domain is best for OTA (no 25 MiB file limit, rclone works natively with R2 S3 API, stable URLs).
+But: my credential can't touch R2 (not in the permission list) → user must create the bucket in dashboard. And there are no zones on this account, so a custom domain isn't available yet — they'd need to add a domain, or use r2.dev (dev only, rate-limited).
+Pages: I can create the project. But Pages has 25 MiB per-file limit, and rclone can't upload to Pages (no S3 API) — need wrangler or the Pages API. Also Pages deployments: 20,000 files free.
+Given dist.zip for an Android OTA could easily be > 25 MiB, R2 is the right call.
+
+Let me give a concrete plan with:
+
+Recommendation + why.
+R2 setup steps (dashboard, since I can't).
+rclone config for R2.
+GitHub Actions workflow.
+ota-manifest.json example + cache headers (manifest no-cache, zip immutable with versioned filename).
+Android side: fetch manifest, compare versionCode, download, verify sha256.
+Also mention: no zones on the account → to get HTTPS on a custom domain, add the domain to Cloudflare first; otherwise r2.dev works for testing (rate-limited, not production).
+
+Also note: R2 requires enabling R2 subscription (needs payment method) — free tier 10GB.
+
+Let me also mention alternative: Pages with wrangler, if zip < 25 MiB.
+
+Should I offer to create the Pages project? I can. Let me offer.
+
+Let me write the answer in Turkish, casual but technical. Keep it reasonably concise but complete since it's an architecture request.
+
+Let me also verify rclone R2 config details — standard: provider Cloudflare, endpoint https://.r2.cloudflarestorage.com, access_key_id, secret_access_key. That's well-known. Fine.
+
+Also note R2 S3 API endpoint: https://<ACCOUNT_ID>.r2.cloudflarestorage.com.
+
+Cache: manifest should be Cache-Control: no-store / max-age=0; zip versioned filename → immutable, long cache.
+
+Let me write it.
+
+Also mention that I can't create the R2 bucket with my current access — be plain about it and give dashboard link.
+
+Let me get the dashboard link for R2 overview.
+
+Now write the answer in Turkish.
+
+Key facts to state:
+
+Account has no zones (I checked) → custom domain not available yet.
+My credential cannot access R2 (403) → user creates bucket in dashboard.
+Pages I can manage.
+Write the plan.
+
+Agent
+R2 + custom domain, Pages değil — senin senaryon için doğru seçim bu. Sebebi: dist.zip bir APK/AAB paketi içeriyorsa Pages'in 25 MiB tek dosya limitine takılır, ayrıca rclone'un Pages'e yükleyebileceği bir S3 API'si yok (Pages için wrangler/API gerekir). R2 ise S3 uyumlu, rclone native destekliyor, dosya boyutu limiti yok ve URL'ler deploy başına değişmiyor.
+
+İki not, önce bunlar:
+
+Hesabında hiç zone yok (kontrol ettim) — yani ota.alanadin.com gibi custom domain için önce domaini Cloudflare'e eklemen gerekecek. O zamana kadar r2.dev URL'i ile test edebilirsin (rate-limitli, production'a uygun değil).
+R2 bucket'ını ben oluşturamıyorum — bu bağlantının yetkisi R2'yi kapsamıyor. Bucket'ı dashboard'dan sen açacaksın: R2 Object Storage. Pages tarafını ise ben yapabilirim.
+1. R2 tarafı (dashboard, ~2 dk)
+R2'yi etkinleştir (kart gerekir, 10 GB depolama + sınırsız egress ücretsiz).
+Bucket oluştur: ota-releases.
+Settings → Custom Domains → ota.alanadin.com bağla (domain Cloudflare'de olmalı). Bu adım CNAME'i otomatik ekler ve HTTPS'i Cloudflare verir.
+R2 API token oluştur (Object Read & Write, sadece bu bucket) → Access Key ID + Secret Access Key → GitHub Secrets'a koy.
+2. rclone config (GitHub Actions içinde)
+[ota]
+type = s3
+provider = Cloudflare
+endpoint = https://300fc8161a3000662a96d45a17583e18.r2.cloudflarestorage.com
+access_key_id = $R2_ACCESS_KEY_ID
+secret_access_key = $R2_SECRET_ACCESS_KEY
+acl = private
+no_check_bucket = true
+3. GitHub Actions workflow
+name: OTA Release
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build + zip
+        run: |
+          ./gradlew assembleRelease
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/
+          (cd out && zip -r ../dist.zip .)
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "SHA256=$(sha256sum dist.zip | cut -d' ' -f1)" >> $GITHUB_ENV
+          echo "SIZE=$(stat -c%s dist.zip)" >> $GITHUB_ENV
+
+      - name: Write manifest
+        run: |
+          cat > ota-manifest.json <<EOF
+          {
+            "version": "${{ env.VERSION }}",
+            "versionCode": ${{ github.run_number }},
+            "url": "https://ota.alanadin.com/releases/${{ env.VERSION }}/dist.zip",
+            "sha256": "${{ env.SHA256 }}",
+            "size": ${{ env.SIZE }},
+            "mandatory": false,
+            "releasedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+      - name: Upload to R2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          rclone copy dist.zip ota:ota-releases/releases/${{ env.VERSION }}/dist.zip \
+            --header-upload "Content-Type: application/zip" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          rclone copyto ota-manifest.json ota:ota-releases/ota-manifest.json \
+            --header-upload "Content-Type: application/json" \
+            --header-upload "Cache-Control: no-store"
+Kritik nokta: manifest no-store ile yazılmalı, zip ise versiyonlu yolda immutable ile. Aksi halde Android uygulaması eski manifest'i cache'ten okur ve güncellemeyi hiç görmez.
+
+4. Android tarafı
+GET https://ota.alanadin.com/ota-manifest.json (cache bypass için Cache-Control: no-cache header'ı ekle).
+versionCode karşılaştır → indir → indirilen dosyanın sha256'sını manifest'tekiyle doğrula → kur.
+Manifest'i imzalamıyorsan (HMAC/Ed25519) en azından SHA-256 doğrulaması zorunlu olsun; aksi halde MITM ile APK değiştirilebilir.
+Pages'i neden önermiyorum
+R2 + custom domain	Pages
+Tek dosya limiti	yok	25 MiB
+rclone ile yükleme	✅ S3 API	❌ (wrangler/API)
+URL kararlılığı	✅	✅ (production URL)
+Cache header kontrolü	✅	_headers ile
+Tek istisna: dist.zip 25 MiB altındaysa ve rclone yerine wrangler pages deploy kullanmaya razıysan Pages de çalışır — o durumda projeyi ben oluşturabilirim.
+
+Hangi yoldan gidelim? R2'de bucket'ı açtıktan sonra custom domain'i bağlayıp manifest'i doğrulamana yardım edebilirim, ya da Pages projesini şimdi ben kurayım — hangisi?
+
+https://github.com/amilcakmak/Noob-Ways.git
+işte github projem sen tüm ayarları benim için yap projemde nereleri değiştirmem gerekiyor bana söyle ben sadece github projesini değiştireyim r2'yi etkinleştirdim bu arada.
+
+The user wants me to do all the setup. They gave a GitHub repo. I can't access GitHub (no fetch tool for external URLs — fetch only reaches Cloudflare API). So I can't read the repo.
+
+What I can do:
+
+Create the R2 bucket? My credential lacks R2 (403 earlier). Let me retry now that R2 is enabled — maybe the 403 was because R2 wasn't enabled. Worth trying: list buckets.
+Create Pages project? Could.
+But the plan is R2.
+Let me try listing R2 buckets now.
+
+Also I can't read the GitHub repo. I should ask them to paste the relevant files (build.gradle, workflow, etc.) or tell me the structure. But they want minimal friction: "tell me what to change in my project, I'll change it."
+
+Let me try R2 API first.
+
+Confirmed: R2 is not in my credential's permissions — I cannot create buckets. And no zones on the account.
+
+So what I can do:
+
+Create a Pages project (Pages read/write is in my permissions). But we decided R2.
+I can't read the GitHub repo (no external fetch).
+So the honest answer: I can't create the R2 bucket (permission), and I can't read the GitHub repo. What I can do: give them exact files to add/change in the repo, and I can create the Pages project if they want.
+
+But wait — maybe I should reconsider: could I do the whole thing with Pages since I have Pages write? The dist.zip size limit 25 MiB is the blocker. And rclone can't upload to Pages. But they could use wrangler in Actions. Hmm, but they said "r2'yi etkinleştirdim" — they want R2.
+
+Let me be practical and give them the exact repo changes. I need to know the repo structure to be precise. I can't read it. I should ask for a couple of key facts, but they want minimal friction — so give a generic-but-concrete set of files that works for a typical Android project, and ask them to confirm a few things (module name, build output path, whether it's Gradle/Kotlin, whether they already have a workflow).
+
+Actually, I could ask them to paste the file tree. Better: give them the files to create, and note the 2-3 places to adjust (module name, APK path, version source).
+
+Let me write the answer:
+
+What I did / couldn't do: R2 bucket creation blocked by my credential (403) — they must create it in dashboard. No zones → custom domain needs a domain added.
+Repo changes: 4 files.
+.github/workflows/ota-release.yml
+ota-manifest.json generated by CI (not committed)
+app/src/main/java/.../OtaUpdater.kt (Android client) — optional
+app/build.gradle.kts — versionCode/versionName from tag
+robots.txt? no.
+Let me be concrete about versionCode: use github.run_number or derive from tag. Better: derive versionCode from tag like v1.2.3 → 10203. Simpler: use run_number.
+
+Let me write a proper workflow that:
+
+triggers on tag push v*
+builds release APK (assembleRelease) — needs signing; if unsigned, the OTA install will fail. Important note: APK must be signed with the same key. Mention keystore secrets.
+zips dist.zip
+computes sha256
+writes manifest
+uploads via rclone
+Also mention: if they don't have signing configured, use assembleDebug? No — debug APK signed with debug key, can't update over release. Actually for a personal app, debug-signed works if they always use debug key. But better to mention keystore.
+
+Also: the Android app needs to be able to install APKs — REQUEST_INSTALL_PACKAGES permission + FileProvider.
+
+Let me also give the exact rclone secrets names.
+
+And ask: module name / APK path — I'll default to app/build/outputs/apk/release/app-release.apk and tell them to adjust.
+
+Also they need to create the R2 bucket and API token. Give exact steps.
+
+Also: should I offer to create a Pages project? Mention briefly.
+
+Let me also give the dashboard link for R2 and for creating API token (My Profile → API Tokens — I can't do that).
+
+Let me write it in Turkish, structured, with the exact file contents.
+
+One more: they asked "projemde nereleri değiştirmem gerekiyor bana söyle" — so list of files to add/change. Good.
+
+Let me write the workflow carefully.
+
+name: OTA Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  R2_BUCKET: ota-releases
+  PUBLIC_BASE_URL: https://ota.alanadin.com
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Derive version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "VERSION_NAME=$TAG" >> $GITHUB_ENV
+          # v1.2.3 -> 10203 ; adjust if you use a different scheme
+          IFS='.' read -r MAJ MIN PAT <<< "$TAG"
+          echo "VERSION_CODE=$((MAJ*10000 + MIN*100 + PAT))" >> $GITHUB_ENV
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Package dist.zip
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/
+          (cd dist && zip -r ../dist.zip .)
+          echo "SHA256=$(sha256sum dist.zip | cut -d' ' -f1)" >> $GITHUB_ENV
+          echo "SIZE=$(stat -c%s dist.zip)" >> $GITHUB_ENV
+
+      - name: Write ota-manifest.json
+        run: |
+          cat > ota-manifest.json <<EOF
+          {
+            "versionName": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE},
+            "url": "${PUBLIC_BASE_URL}/releases/${VERSION_NAME}/dist.zip",
+            "sha256": "${SHA256}",
+            "size": ${SIZE},
+            "mandatory": false,
+            "releasedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+      - name: Install rclone
+        run: |
+          sudo apt-get update && sudo apt-get install -y rclone
+
+      - name: Configure rclone
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          mkdir -p ~/.config/rclone
+          cat > ~/.config/rclone/rclone.conf <<EOF
+          [ota]
+          type = s3
+          provider = Cloudflare
+          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          acl = private
+          no_check_bucket = true
+          EOF
+
+      - name: Upload zip (immutable)
+        run: |
+          rclone copy dist.zip "ota:${R2_BUCKET}/releases/${VERSION_NAME}/dist.zip" \
+            --header-upload "Content-Type: application/zip" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+      - name: Upload manifest (no-store)
+        run: |
+          rclone copyto ota-manifest.json "ota:${R2_BUCKET}/ota-manifest.json" \
+            --header-upload "Content-Type: application/json" \
+            --header-upload "Cache-Control: no-store"
+Note: rclone copy dist.zip ota:bucket/releases/1.0.0/dist.zip — copy with a full dest path works if dest is a file path? rclone copy src dest: if dest ends with the filename it treats it as a directory... Actually rclone copy file remote:path/file — rclone treats the destination as a directory unless it's a single file with copyto. Safer: use rclone copyto dist.zip ota:bucket/releases/${VERSION}/dist.zip. Yes, use copyto for both.
+
+Also --header-upload is correct for rclone (upload headers). Good.
+
+Also note: R2 with custom domain — Cache-Control header set at upload is honored by Cloudflare cache.
+
+Also mention: if they don't have a custom domain yet, PUBLIC_BASE_URL can be the r2.dev URL for testing.
+
+Now the Android side. Give a minimal Kotlin snippet? They asked "nereleri değiştirmem gerekiyor" — the repo changes. The Android client is part of the repo. I'll give a compact OtaUpdater snippet.
+
+Also manifest permission: <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /> and INTERNET.
+
+Also FileProvider config for installing APK on Android 7+.
+
+Keep it tight but complete.
+
+Also: signing. If they don't have a keystore, assembleRelease produces unsigned APK → cannot install. So mention: add signingConfig from secrets, or use debug build. I'll include a short note with the gradle snippet.
+
+Let me write the final answer. Also state clearly at the top what I could and couldn't do.
+
+Length: this is a complex task, so a longer answer is warranted. But keep it organized.
+
+I should also offer: I can create the Pages project — no, skip, they chose R2.
+
+Let me also ask them to confirm module name and whether they already have signing, at the end. And ask if they want me to create the Pages project as a fallback.
+
+Actually — one thing I should double check: can I create a Pages project? Not needed.
+
+Final answer in Turkish.*
+
+Agent
+R2'yi etkinleştirmen iyi oldu ama iki engel var, ikisini de net söyleyeyim:
+
+R2 bucket'ını ben oluşturamıyorum — bu bağlantının yetkisi R2'yi kapsamıyor (API 403 döndü). Bucket'ı ve API token'ını dashboard'dan sen açacaksın, 2 dakika.
+GitHub repo'na erişimim yok — dışarıya istek atamıyorum, yani kodunu okuyamıyorum. Bu yüzden aşağıda dosyaları tam olarak yazdım; sen kopyala-yapıştır yapacaksın, sadece 2 satırı kendi projene göre düzeltmen gerekiyor.
+Senin yapman gerekenler (dashboard)
+R2 → Create bucket → isim: ota-releases
+Bucket → Settings → Public access → Custom Domains → ota.alanadin.com bağla. (Hesabında hiç zone yok, o yüzden önce domaini Cloudflare'e eklemen gerekiyor. Domain yoksa geçici olarak Public Development URL'i aç, r2.dev adresi verir — test için, rate-limitli.)
+R2 → Manage API Tokens → Create API Token → Object Read & Write, sadece ota-releases bucket'ı → çıkan Access Key ID ve Secret Access Key'i kopyala.
+GitHub repo → Settings → Secrets and variables → Actions → 3 secret ekle:
+R2_ACCOUNT_ID = 300fc8161a3000662a96d45a17583e18
+R2_ACCESS_KEY_ID
+R2_SECRET_ACCESS_KEY
+Repoda değiştireceğin dosyalar
+1. YENİ: .github/workflows/ota-release.yml
+name: OTA Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  R2_BUCKET: ota-releases
+  PUBLIC_BASE_URL: https://ota.alanadin.com   # r2.dev kullanıyorsan onunla değiştir
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Derive version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "VERSION_NAME=$TAG" >> $GITHUB_ENV
+          IFS='.' read -r MAJ MIN PAT <<< "$TAG"
+          echo "VERSION_CODE=$((MAJ*10000 + MIN*100 + PAT))" >> $GITHUB_ENV
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Package dist.zip
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/
+          (cd dist && zip -r ../dist.zip .)
+          echo "SHA256=$(sha256sum dist.zip | cut -d' ' -f1)" >> $GITHUB_ENV
+          echo "SIZE=$(stat -c%s dist.zip)" >> $GITHUB_ENV
+
+      - name: Write ota-manifest.json
+        run: |
+          cat > ota-manifest.json <<EOF
+          {
+            "versionName": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE},
+            "url": "${PUBLIC_BASE_URL}/releases/${VERSION_NAME}/dist.zip",
+            "sha256": "${SHA256}",
+            "size": ${SIZE},
+            "mandatory": false,
+            "releasedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+      - name: Configure rclone
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          mkdir -p ~/.config/rclone
+          cat > ~/.config/rclone/rclone.conf <<EOF
+          [ota]
+          type = s3
+          provider = Cloudflare
+          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          acl = private
+          no_check_bucket = true
+          EOF
+
+      - name: Upload zip (immutable)
+        run: |
+          rclone copyto dist.zip "ota:${R2_BUCKET}/releases/${VERSION_NAME}/dist.zip" \
+            --header-upload "Content-Type: application/zip" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+      - name: Upload manifest (no-store)
+        run: |
+          rclone copyto ota-manifest.json "ota:${R2_BUCKET}/ota-manifest.json" \
+            --header-upload "Content-Type: application/json" \
+            --header-upload "Cache-Control: no-store"
+Düzeltmen gereken 2 yer: :app:assembleRelease (modül adın farklıysa) ve app/build/outputs/apk/release/app-release.apk (APK çıktı yolun farklıysa).
+
+2. app/build.gradle.kts — imzalama
+assembleRelease imzasız APK üretir, imzasız APK kurulamaz. Keystore'un yoksa bir kez oluştur ve 4 secret daha ekle (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD), sonra:
+
+android {
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "release.keystore")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+}
+Workflow'a da keystore'u decode eden bir adım eklemen gerekir (echo "$KEYSTORE_BASE64" | base64 -d > release.keystore).
+
+3. AndroidManifest.xml — 2 satır
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+4. YENİ: OtaUpdater.kt — istemci tarafı
+data class OtaManifest(
+    val versionName: String,
+    val versionCode: Int,
+    val url: String,
+    val sha256: String,
+    val size: Long,
+    val mandatory: Boolean
+)
+
+object OtaUpdater {
+    private const val MANIFEST_URL = "https://ota.alanadin.com/ota-manifest.json"
+
+    suspend fun check(): OtaManifest? = withContext(Dispatchers.IO) {
+        val conn = (URL(MANIFEST_URL).openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Cache-Control", "no-cache")
+            connectTimeout = 10_000
+        }
+        conn.inputStream.use { JSONObject(it.readBytes().decodeToString()) }.let { j ->
+            OtaManifest(
+                j.getString("versionName"),
+                j.getInt("versionCode"),
+                j.getString("url"),
+                j.getString("sha256"),
+                j.getLong("size"),
+                j.optBoolean("mandatory", false)
+            )
+        }
+    }
+
+    fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+}
+Akış: check() → manifest.versionCode > BuildConfig.VERSION_CODE ise indir → sha256(downloaded) == manifest.sha256 değilse sil ve hata ver → eşitse FileProvider ile ACTION_VIEW / PackageInstaller üzerinden kur.
+
+Sıralama
+Bucket + API token + 3 secret (yukarıdaki dashboard adımları)
+Repoya workflow dosyasını ekle, git tag v1.0.0 && git push --tags
+Actions log'una bak — hata çıkarsa bana log'u yapıştır, düzeltelim
+İki şeyi söylersen workflow'u senin projene göre birebir hale getirebilirim: modül adın app mi ve release imzalama ayarın var mı (keystore'un var mı)?
+
+Genel Geliştirme URL'si
+Etkinleştirildiğinde, bu R2 kovasının içeriğini Genel Geliştirme URL'si aracılığıyla internete açın.
+https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev
+Bu URL'nin kullanım oranı sınırlıdır ve üretim ortamında kullanılması önerilmez. Cloudflare'ın Erişim ve Önbellekleme gibi özellikleri kullanılamaz. Üretim iş yüklerini desteklemek için kovaya özel bir alan adı bağlayın.
+
+Havza Kataloğu
+Apache Iceberg REST kataloğu ekleyerek, sorgu motorlarının R2'de depolanan Iceberg tablolarını yönetmesine ve sorgulamasına olanak tanıyın.
+Sıkıştırma
+
+Hedef Dosya Boyutu: 128 MB
+
+Katalog URI'si:
+
+https://catalog.cloudflarestorage.com/300fc8161a3000662a96d45a17583e18/ota-releases
+Depo Adı:
+
+300fc8161a3000662a96d45a17583e18_ota-releases
+Yukarıdaki bilgiler Iceberg uyumlu sorgu motorları tarafından kullanılır (örneğin,
+Spark
+ Yeni bir sekmede açılır,
+PyIceberg
+ Yeni bir sekmede açılırBu kovanın veri kataloğuna bağlanmak için.
+
+Agent
+Bucket hazır, r2.dev URL'i çalışıyor demektir. Iceberg/Katalog kısmını tamamen unut — OTA için alakasız.
+
+Tek değişiklik: PUBLIC_BASE_URL. Workflow'daki satırı bununla değiştir:
+
+env:
+  R2_BUCKET: ota-releases
+  PUBLIC_BASE_URL: https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev
+Android tarafındaki sabit de aynı adresi göstermeli:
+
+private const val MANIFEST_URL =
+    "https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-manifest.json"
+Yükleme sonrası erişilecek adresler:
+
+Manifest → https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-manifest.json
+Paket → https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/releases/1.0.0/dist.zip
+r2.dev ile ilgili bilmen gereken 3 şey
+Cache yok. Cache-Control header'ları yazılıyor ama Cloudflare bu URL'de cache uygulamıyor — her istek doğrudan R2'ye gider. Manifest'in taze olması açısından bu iyi, ama zip'i her indiren R2'den çeker.
+Rate limit var. Saniyede birkaç yüz isteği geçersen 429 alırsın. Kişisel bir uygulamada sorun olmaz; kullanıcı sayısı artarsa custom domain'e geçmen gerekir.
+URL tamamen public. APK'nı isteyen herkes indirebilir. Gizli tutmak istiyorsan custom domain + WAF token doğrulaması gerekir (Pro plan ister).
+Custom domain bağladığında (ota.alanadin.com gibi) tek yapman gereken PUBLIC_BASE_URL'i değiştirip yeniden tag atmak — başka hiçbir şey değişmiyor.
+
+Doğrulama
+Bucket'a ilk yükleme yapıldıktan sonra:
+
+curl -s https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-manifest.json
+Boş dönerse (veya 404) workflow'un upload adımı çalışmamış demektir — Actions log'unu yapıştır, bakalım.
+
+Şimdi sıradaki adım: workflow dosyasını repoya ekleyip git tag v1.0.0 && git push --tags at. İki sorum hâlâ açıkta — modül adın app mi ve release keystore'un var mı? İkincisi yoksa assembleRelease imzasız APK üretir ve Android onu kurmayı reddeder, o yüzden söylemen önemli.

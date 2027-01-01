@@ -332,6 +332,71 @@ export function parseGitHubReleases(raw: unknown, limit = 10): OtaReleaseEntry[]
 }
 
 /**
+ * Derives the companion `ota-history.json` URL next to a hosted `ota-manifest.json`
+ * (e.g. Cloudflare R2 bucket or custom domain). Returns null for GitHub Release
+ * asset URLs which do not serve a sibling history file.
+ */
+export function deriveOtaHistoryUrl(
+  manifestUrl: string,
+  explicitHistoryUrl?: string,
+): string | null {
+  const custom = explicitHistoryUrl?.trim() ?? '';
+  if (custom) {
+    try {
+      const parsed = new URL(custom);
+      if (parsed.protocol === 'https:') return custom;
+    } catch {
+      return null;
+    }
+  }
+  const url = manifestUrl?.trim() ?? '';
+  if (!url) return null;
+  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//i.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.pathname.endsWith('/ota-manifest.json')) {
+      parsed.pathname = parsed.pathname.replace(/\/ota-manifest\.json$/, '/ota-history.json');
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Strictly validates an `ota-history.json` payload (either a raw array or
+ * `{ releases: [...] }`) into up to `limit` deduplicated, newest-first entries.
+ */
+export function parseOtaHistory(raw: unknown, limit = 10): OtaReleaseEntry[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).releases)
+      ? ((raw as Record<string, unknown>).releases as unknown[])
+      : [];
+
+  const entries: OtaReleaseEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const parsed = parseOtaManifest(item);
+    if (!parsed) continue;
+    if (seen.has(parsed.version)) continue;
+    seen.add(parsed.version);
+    entries.push({...parsed, source: 'r2'});
+  }
+
+  entries.sort((a, b) => {
+    const tA = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+    const tB = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+    if (Number.isFinite(tA) && Number.isFinite(tB) && tA !== tB) return tB - tA;
+    return compareVersions(b.version, a.version);
+  });
+
+  return entries.slice(0, Math.max(1, limit));
+}
+
+/**
  * Determines the effective running OTA version from Capgo's current() bundle info.
  * Crucially checks `bundleId !== 'builtin'` because on Android APKs Capgo reports
  * `{ id: "builtin", version: "1.0" }` (matching native versionName) rather than
@@ -378,7 +443,7 @@ export function formatDiagnosticReport(
     `nativeVersion=${diag.nativeVersion || 'unknown'}`,
     `manifestSource=${diag.manifestSource}`,
     `manifestUrl=${diag.manifestUrl || '(empty)'}`,
-    `releasesApiUrl=${diag.releasesApiUrl || '(none)'}`,
+    `historyUrl=${diag.historyUrl || '(none)'}`,
     '---',
   ];
   const lines = logs.map(

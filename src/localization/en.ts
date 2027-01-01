@@ -787,7 +787,7 @@ export const EN: Record<string, string> = {
   ota_diag_bundle_id: 'Bundle ID',
   ota_diag_native_ver: 'Native Version',
   ota_diag_manifest_url: 'Manifest URL',
-  ota_diag_api_url: 'API URL',
+  ota_diag_history_url: 'History URL',
   ota_diag_source_env: 'Env variable',
   ota_diag_source_default: 'Built-in default',
   // Open Voxel World Dungeon

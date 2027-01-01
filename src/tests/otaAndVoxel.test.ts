@@ -1,5 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {
+  OTA_DEFAULT_BASE_URL,
+  OTA_DEFAULT_HISTORY_URL,
   OTA_DEFAULT_MANIFEST_URL,
   OTA_MANIFEST_URL,
 } from '../ota/otaConfig';
@@ -7,6 +9,7 @@ import {
   appendDiagnosticLog,
   compareVersions,
   deriveGitHubReleasesApiUrl,
+  deriveOtaHistoryUrl,
   formatBytes,
   formatDiagnosticReport,
   formatDisplayVersion,
@@ -14,6 +17,7 @@ import {
   isUpdateAvailable,
   isUpdateMandatory,
   parseGitHubReleases,
+  parseOtaHistory,
   parseOtaManifest,
   resolveActiveBundleVersion,
 } from '../ota/otaLogic';
@@ -21,6 +25,10 @@ import {
   extractLatestChangelog,
   resolveUniqueOtaVersion,
 } from '../../scripts/extract-changelog.mjs';
+import {
+  collectKnownVersions,
+  mergeOtaHistory,
+} from '../../scripts/update-ota-history.mjs';
 import {
   VOXEL_BIOMES,
   infectionWaveDistance,
@@ -256,11 +264,74 @@ describe('OTA version comparison and manifest validation', () => {
     expect(parsed[0].manifestUrl).toContain('ota-manifest.json');
   });
 
-  it('defaults to the amilcakmak/Noob-Ways OTA manifest URL when env var is unset', () => {
-    expect(OTA_DEFAULT_MANIFEST_URL).toBe(
-      'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
-    );
+  it('defaults to the Cloudflare R2 ota-releases URLs when env vars are unset', () => {
+    expect(OTA_DEFAULT_BASE_URL).toBe('https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev');
+    expect(OTA_DEFAULT_MANIFEST_URL).toBe(`${OTA_DEFAULT_BASE_URL}/ota-manifest.json`);
+    expect(OTA_DEFAULT_HISTORY_URL).toBe(`${OTA_DEFAULT_BASE_URL}/ota-history.json`);
     expect(OTA_MANIFEST_URL).toMatch(/^https:\/\//);
+  });
+
+  it('derives sibling ota-history.json URLs for R2/custom domains and skips GitHub Releases', () => {
+    expect(deriveOtaHistoryUrl('https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-manifest.json')).toBe(
+      'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-history.json',
+    );
+    expect(deriveOtaHistoryUrl('https://ota.example.com/v1/ota-manifest.json')).toBe(
+      'https://ota.example.com/v1/ota-history.json',
+    );
+    expect(
+      deriveOtaHistoryUrl('https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json'),
+    ).toBeNull();
+    expect(
+      deriveOtaHistoryUrl(
+        'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
+        'https://custom.example.com/history.json',
+      ),
+    ).toBe('https://custom.example.com/history.json');
+  });
+
+  it('merges, deduplicates, collects versions, and parses R2 ota-history.json (max 10)', () => {
+    const validHash = 'c'.repeat(64);
+    const existing = Array.from({length: 11}, (_, i) => ({
+      version: `1.1.0-b${i + 1}`,
+      zipUrl: `${OTA_DEFAULT_BASE_URL}/releases/1.1.0-b${i + 1}/dist.zip`,
+      sha256: validHash,
+      sizeBytes: 1_500_000 + i * 100,
+      forceUpdate: false,
+      publishedAt: new Date(Date.parse('2027-01-01T10:00:00Z') + i * 60_000).toISOString(),
+    }));
+    const newest = {
+      version: '1.1.0-b12',
+      zipUrl: `${OTA_DEFAULT_BASE_URL}/releases/1.1.0-b12/dist.zip`,
+      sha256: validHash,
+      sizeBytes: 1_600_000,
+      forceUpdate: false,
+      publishedAt: '2027-01-01T10:20:00Z',
+    };
+
+    const merged = mergeOtaHistory(existing, newest, 10);
+    expect(merged.length).toBe(10);
+    expect(merged[0].version).toBe('1.1.0-b12');
+    expect(merged[9].version).toBe('1.1.0-b3');
+
+    const known = collectKnownVersions(merged, {version: '1.1.0-b99'});
+    expect(known).toContain('1.1.0-b12');
+    expect(known).toContain('1.1.0-b99');
+
+    // Duplicate + insecure entries are filtered cleanly
+    const parsed = parseOtaHistory(
+      {
+        releases: [
+          ...merged,
+          newest,
+          {version: '9.9.9', zipUrl: 'http://insecure.example/dist.zip'},
+        ],
+      },
+      10,
+    );
+    expect(parsed.length).toBe(10);
+    expect(parsed[0].version).toBe('1.1.0-b12');
+    expect(parsed[0].source).toBe('r2');
+    expect(parsed[0].sha256).toBe(validHash);
   });
 
   it('ignores builtin APK versionName when resolving active OTA bundle version', () => {
@@ -291,14 +362,14 @@ describe('OTA version comparison and manifest validation', () => {
         nativeVersion: '1.0',
         activeVersion: '1.1.0',
         manifestUrl: OTA_DEFAULT_MANIFEST_URL,
-        releasesApiUrl: 'https://api.github.com/repos/amilcakmak/Noob-Ways/releases?per_page=20',
+        historyUrl: OTA_DEFAULT_HISTORY_URL,
         manifestSource: 'default',
       },
       logs,
     );
     expect(report).toContain('activeVersion=1.1.0');
     expect(report).toContain('bundleId=builtin');
-    expect(report).toContain('manifestSource=default');
+    expect(report).toContain(`historyUrl=${OTA_DEFAULT_HISTORY_URL}`);
     expect(report).toContain('[ERROR] [test] msg-5');
   });
 });

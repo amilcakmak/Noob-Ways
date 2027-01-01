@@ -787,7 +787,7 @@ export const TR: Record<string, string> = {
   ota_diag_bundle_id: 'Paket ID',
   ota_diag_native_ver: 'Yerel Sürüm',
   ota_diag_manifest_url: 'Manifest URL',
-  ota_diag_api_url: 'API URL',
+  ota_diag_history_url: 'Geçmiş URL (history)',
   ota_diag_source_env: 'Ortam değişkeni',
   ota_diag_source_default: 'Varsayılan yedek',
   // Open Voxel World Dungeon
