@@ -100,6 +100,8 @@ export function useGameEngine() {
   const autoFlipTimersRef = useRef<number[]>([]);
   const chestAutoFlipTimersRef = useRef<number[]>([]);
   const butterflyCooldownUntilRef = useRef(0);
+  const debugGodModeRef = useRef(false);
+  const debugSpeedOverrideRef = useRef<number | null>(null);
   const floorElapsedMsRef = useRef(0);
   const repeatFarmFloorRef = useRef(false);
   const [repeatFarmFloor, setRepeatFarmFloor] = useState(false);
@@ -197,6 +199,8 @@ export function useGameEngine() {
     repeatFarmFloorRef,
     lootDeckVisibleRef,
     butterflyCooldownUntilRef,
+    debugGodModeRef,
+    debugSpeedOverrideRef,
     setCombat,
     setPvpAdventure,
     setButterflyCooldownSec,
@@ -454,7 +458,17 @@ export function useGameEngine() {
   });
   const communityActions = useCommunityActions({updateSave, pushToast});
   const saveActions = useSaveActions({updateSave, pushToast, combatRef, setCombat});
-  const debugActions = useDebugActions({updateSave, pushToast, saveRef, combatRef, setCombat});
+  const debugActions = useDebugActions({
+    updateSave,
+    pushToast,
+    saveRef,
+    combatRef,
+    setCombat,
+    debugGodModeRef,
+    debugSpeedOverrideRef,
+    butterflyCooldownUntilRef,
+    setButterflyCooldownSec,
+  });
   return {
     loaded,
     save,

@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Castle, Maximize2, Menu, ScrollText, Shield, Swords, Users, X} from 'lucide-react';
 import type {HeroId, QuestCategory} from '../core/types';
 import {useGameEngine} from '../hooks/useGameEngine';
@@ -6,6 +6,11 @@ import {useOtaUpdater} from '../hooks/useOtaUpdater';
 import {t} from '../localization';
 import {getClaimableQuestCount} from '../progression/questSystem';
 import {DungeonViewport} from './components/DungeonViewport';
+import {
+  FloatingDebugWindow,
+  readDebugChipVisible,
+  writeDebugChipVisible,
+} from './components/FloatingDebugWindow';
 import {GlowingTrophyButton} from './components/GlowingTrophyButton';
 import {LaunchAuthModal} from './components/LaunchAuthModal';
 import {LeaderboardModal} from './components/LeaderboardModal';
@@ -37,6 +42,11 @@ export const AppShell: React.FC = () => {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<HeroId | null>(null);
   const [biomePreviewSignal, setBiomePreviewSignal] = useState(0);
+  const [floatingDebugOpen, setFloatingDebugOpen] = useState(false);
+  const [floatingDebugChipVisible, setFloatingDebugChipVisible] = useState<boolean>(() =>
+    readDebugChipVisible(),
+  );
+  const mainRef = useRef<HTMLElement | null>(null);
   const {save, loaded} = engine;
   const lang = save.settings.language;
   const isQuartz = save.settings.theme === 'quartz';
@@ -171,7 +181,7 @@ export const AppShell: React.FC = () => {
         </header>
 
         {/* Main Viewport Area */}
-        <main className="relative flex-1 overflow-hidden">
+        <main ref={mainRef} className="relative flex-1 overflow-hidden">
           {/* Keep DungeonViewport mounted cleanly across tab switches so WebGL context is never destroyed */}
           <div className={tab === 'dungeon' ? 'w-full h-full' : 'hidden'}>
             <DungeonViewport
@@ -267,6 +277,16 @@ export const AppShell: React.FC = () => {
                 setBiomePreviewSignal((n) => n + 1);
                 handleSelectTab('dungeon');
               }}
+              floatingDebugOpen={floatingDebugOpen}
+              onToggleFloatingDebug={() => setFloatingDebugOpen((prev) => !prev)}
+              floatingDebugChipVisible={floatingDebugChipVisible}
+              onToggleFloatingDebugChip={() => {
+                setFloatingDebugChipVisible((prev) => {
+                  const next = !prev;
+                  writeDebugChipVisible(next);
+                  return next;
+                });
+              }}
             />
           )}
 
@@ -297,6 +317,26 @@ export const AppShell: React.FC = () => {
               {engine.interstitialBanner}
             </div>
           )}
+
+          {/* Dev-only Draggable & Resizable Floating Debug Trigger & Window */}
+          <FloatingDebugWindow
+            engine={engine}
+            ota={ota}
+            containerRef={mainRef}
+            open={floatingDebugOpen}
+            onOpenChange={setFloatingDebugOpen}
+            chipVisible={floatingDebugChipVisible}
+            onPreviewBiomeShift={() => {
+              setBiomePreviewSignal((n) => n + 1);
+              handleSelectTab('dungeon');
+            }}
+            onResetCamera={() => {
+              const mode = save.settings.dungeonWorldMode ?? 'voxel';
+              engine.setCameraMode('auto');
+              engine.setSetting('cameraZoom', mode === 'classic' ? 1.65 : 1.2);
+              engine.pushToast('Debug: Camera reset.', 'info');
+            }}
+          />
         </main>
 
         {/* Bottom 5-tab Navigation Bar */}

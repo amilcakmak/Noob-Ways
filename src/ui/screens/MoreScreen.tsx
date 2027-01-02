@@ -72,6 +72,10 @@ export const MoreScreen: React.FC<{
   questCat?: QuestCategory;
   onQuestCatChange?: (cat: QuestCategory) => void;
   onPreviewBiomeShift?: () => void;
+  floatingDebugOpen?: boolean;
+  onToggleFloatingDebug?: () => void;
+  floatingDebugChipVisible?: boolean;
+  onToggleFloatingDebugChip?: () => void;
 }> = ({
   engine,
   ota,
@@ -80,6 +84,10 @@ export const MoreScreen: React.FC<{
   questCat: controlledQuestCat,
   onQuestCatChange,
   onPreviewBiomeShift,
+  floatingDebugOpen,
+  onToggleFloatingDebug,
+  floatingDebugChipVisible,
+  onToggleFloatingDebugChip,
 }) => {
   const {save} = engine;
   const lang = save.settings.language;
@@ -1667,8 +1675,14 @@ export const MoreScreen: React.FC<{
                     {t(lang, 'set_delete_account')}
                   </button>
 
-                  {/* Strictly dev-only Debug Panel */}
-                  <DebugPanel engine={engine} />
+                  {/* Strictly dev-only Debug Panel launcher */}
+                  <DebugPanel
+                    engine={engine}
+                    floatingOpen={floatingDebugOpen}
+                    onToggleFloating={onToggleFloatingDebug}
+                    chipVisible={floatingDebugChipVisible}
+                    onToggleChipVisible={onToggleFloatingDebugChip}
+                  />
                 </div>
               )}
             </div>

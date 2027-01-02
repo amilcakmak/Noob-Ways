@@ -40,6 +40,8 @@ export function useCombatSimulation({
   repeatFarmFloorRef,
   lootDeckVisibleRef,
   butterflyCooldownUntilRef,
+  debugGodModeRef,
+  debugSpeedOverrideRef,
   setCombat,
   setPvpAdventure,
   setButterflyCooldownSec,
@@ -55,6 +57,8 @@ export function useCombatSimulation({
   repeatFarmFloorRef: {current: boolean};
   lootDeckVisibleRef: {current: boolean};
   butterflyCooldownUntilRef: {current: number};
+  debugGodModeRef?: {current: boolean};
+  debugSpeedOverrideRef?: {current: number | null};
   setCombat: StateSetter<CombatState>;
   setPvpAdventure: StateSetter<PvPAdventureState | null>;
   setButterflyCooldownSec: StateSetter<number>;
@@ -73,7 +77,12 @@ export function useCombatSimulation({
       last = now;
 
       const s = saveRef.current;
-      const speed = getEffectiveGameSpeed(s.settings);
+      const baseSpeed = getEffectiveGameSpeed(s.settings);
+      const speed =
+        debugSpeedOverrideRef?.current && debugSpeedOverrideRef.current > 1
+          ? debugSpeedOverrideRef.current
+          : baseSpeed;
+      const godMode = Boolean(debugGodModeRef?.current);
       const maxSteps = computeSimStepBudget(speed);
       const dtBudget = computeVirtualDt(rawDt, speed);
 
@@ -187,6 +196,14 @@ export function useCombatSimulation({
             if (nextAdv.combat.phaseTimer <= 0) {
               remainingDt = Math.max(0, -nextAdv.combat.phaseTimer);
               stepCombatTurn(nextAdv.combat);
+              if (godMode) {
+                for (const u of nextAdv.combat.units) {
+                  if (u.isHero) {
+                    u.alive = true;
+                    u.stats.hp = Math.max(1, u.stats.maxHp);
+                  }
+                }
+              }
               const cPhase = nextAdv.combat.phase as CombatState['phase'];
               if (cPhase === 'victory') {
                 const stageKills = nextAdv.combat.units.filter((u) => !u.isHero).length;
@@ -305,6 +322,14 @@ export function useCombatSimulation({
           if (c.phaseTimer <= 0) {
             remainingDt = Math.max(0, -c.phaseTimer);
             stepCombatTurn(c);
+            if (godMode) {
+              for (const u of c.units) {
+                if (u.isHero) {
+                  u.alive = true;
+                  u.stats.hp = Math.max(1, u.stats.maxHp);
+                }
+              }
+            }
             const nextPhase = c.phase as CombatState['phase'];
             if (nextPhase === 'victory') {
               const rewards = resolveCombatRewards(c, saveRef.current);
