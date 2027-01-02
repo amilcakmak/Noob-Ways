@@ -20,9 +20,12 @@ import {
   appendDiagnosticLog,
   deriveGitHubReleasesApiUrl,
   deriveOtaHistoryUrl,
+  isGitHubReleaseUrl,
+  isR2DevUrl,
   parseGitHubReleases,
   parseOtaHistory,
   parseOtaManifest,
+  preferGitHubZipUrl,
   resolveActiveBundleVersion,
   shouldFallbackToWebFetch,
 } from './otaLogic';
@@ -103,6 +106,13 @@ export function subscribeOtaLogs(listener: LogListener): () => void {
 }
 
 function resolveHistoryUrlForDiag(): string {
+  if (isGitHubReleaseUrl(OTA_MANIFEST_URL)) {
+    return (
+      deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ??
+      deriveOtaHistoryUrl(OTA_MANIFEST_URL, OTA_HISTORY_URL) ??
+      ''
+    );
+  }
   return (
     deriveOtaHistoryUrl(OTA_MANIFEST_URL, OTA_HISTORY_URL) ??
     deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL) ??
@@ -298,7 +308,10 @@ async function fetchViaWeb(
 
   const rawMsg = describeError(lastErr);
   if (!isFallback && /failed to fetch/i.test(rawMsg)) {
-    const netMsg = `${rawMsg} (network/CORS blocked or r2.dev unreachable from this browser)`;
+    const hostHint = isR2DevUrl(bustedUrl)
+      ? 'network/CORS blocked or r2.dev unreachable from this browser'
+      : 'network/CORS blocked or host unreachable from this browser';
+    const netMsg = `${rawMsg} (${hostHint})`;
     addOtaLog('warn', tag, netMsg);
     throw new Error(netMsg);
   }
@@ -411,9 +424,10 @@ export async function fetchOtaManifest(manifestUrl = OTA_MANIFEST_URL): Promise<
 }
 
 /**
- * Fetches up to the last 10 published OTA releases from Cloudflare R2 `ota-history.json`
- * (or legacy GitHub Releases API when a github.com release manifest URL is configured),
- * falling back to the single latest `ota-manifest.json` while preserving real errors.
+ * Fetches up to the last 10 published OTA releases.
+ * - For GitHub Releases URLs: GitHub Releases API (primary) -> `ota-history.json` asset
+ *   fallback (immune to 60/hr API rate limits) -> `ota-manifest.json` final fallback.
+ * - For custom domains / R2 mirrors: `ota-history.json` -> `ota-manifest.json`.
  */
 export async function fetchOtaReleaseHistoryResult(
   manifestUrl = OTA_MANIFEST_URL,
@@ -422,44 +436,65 @@ export async function fetchOtaReleaseHistoryResult(
   explicitHistoryUrl = OTA_HISTORY_URL,
 ): Promise<OtaReleaseHistoryResult> {
   let primaryError: string | null = null;
-
-  // 1. Primary path: Cloudflare R2 / HTTPS ota-history.json (no token, includes SHA-256)
+  const isGitHubHost = isGitHubReleaseUrl(manifestUrl);
+  const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
   const historyUrl = deriveOtaHistoryUrl(manifestUrl, explicitHistoryUrl);
-  if (historyUrl) {
+
+  const tryGitHubApi = async (): Promise<OtaReleaseHistoryResult | null> => {
+    if (!apiUrl) return null;
     try {
-      const payload = await fetchJsonGet(historyUrl, 'history-r2');
+      const payload = await fetchJsonGet(apiUrl, 'history-api');
+      const entries = parseGitHubReleases(payload, limit);
+      if (entries.length > 0) {
+        addOtaLog('info', 'history-api', `Loaded ${entries.length} release(s) from GitHub API`);
+        return {entries, error: null, source: 'api'};
+      }
+      primaryError = 'GitHub Releases API returned 0 valid OTA releases';
+      addOtaLog('warn', 'history-api', primaryError);
+    } catch (err) {
+      primaryError = describeError(err);
+      addOtaLog('warn', 'history-api', `Fallback from GitHub API: ${primaryError}`);
+    }
+    return null;
+  };
+
+  const tryHistoryJson = async (): Promise<OtaReleaseHistoryResult | null> => {
+    if (!historyUrl) return null;
+    try {
+      const payload = await fetchJsonGet(historyUrl, 'history-json');
       const entries = parseOtaHistory(payload, limit);
       if (entries.length > 0) {
-        addOtaLog('info', 'history-r2', `Loaded ${entries.length} release(s) from R2`);
+        addOtaLog('info', 'history-json', `Loaded ${entries.length} release(s) from ota-history.json`);
         return {entries, error: null, source: 'r2'};
       }
       primaryError = 'ota-history.json returned 0 valid OTA releases';
-      addOtaLog('warn', 'history-r2', primaryError);
+      addOtaLog('warn', 'history-json', primaryError);
     } catch (err) {
       primaryError = describeError(err);
-      addOtaLog('warn', 'history-r2', `Fallback to manifest: ${primaryError}`);
+      addOtaLog('warn', 'history-json', `Fallback to manifest: ${primaryError}`);
     }
+    return null;
+  };
+
+  if (isGitHubHost) {
+    // 1. Primary on GitHub Releases: fresh GitHub Releases API (ensures GitHub dist.zip URLs)
+    const apiRes = await tryGitHubApi();
+    if (apiRes) return apiRes;
+
+    // 2. Rate-limit-safe fallback: ota-history.json attached to latest GitHub Release
+    const histRes = await tryHistoryJson();
+    if (histRes) return histRes;
   } else {
-    // 2. Legacy optional path: GitHub Releases API (when using a GitHub Release URL)
-    const apiUrl = deriveGitHubReleasesApiUrl(manifestUrl, explicitApiUrl);
-    if (apiUrl) {
-      try {
-        const payload = await fetchJsonGet(apiUrl, 'history-api');
-        const entries = parseGitHubReleases(payload, limit);
-        if (entries.length > 0) {
-          addOtaLog('info', 'history-api', `Loaded ${entries.length} release(s)`);
-          return {entries, error: null, source: 'api'};
-        }
-        primaryError = 'GitHub Releases API returned 0 valid OTA releases';
-        addOtaLog('warn', 'history-api', primaryError);
-      } catch (err) {
-        primaryError = describeError(err);
-        addOtaLog('warn', 'history-api', `Fallback to manifest: ${primaryError}`);
-      }
-    }
+    // 1. Primary on R2 / custom domain: ota-history.json (no token, includes SHA-256)
+    const histRes = await tryHistoryJson();
+    if (histRes) return histRes;
+
+    // 2. Optional override API if explicitly configured
+    const apiRes = await tryGitHubApi();
+    if (apiRes) return apiRes;
   }
 
-  // 3. Fallback: single latest ota-manifest.json
+  // 3. Final fallback: single latest ota-manifest.json
   const latest = await fetchOtaManifestResult(manifestUrl);
   if (latest.manifest) {
     addOtaLog('info', 'history', `Fallback loaded latest v${latest.manifest.version}`);
@@ -487,7 +522,8 @@ export async function downloadOtaBundle(
     throw new Error('Native OTA updates require the Android app.');
   }
 
-  // Enrich API-sourced release entry with its per-release manifest SHA-256 checksum when available
+  // Enrich API-sourced release entry with its per-release manifest SHA-256 checksum when available,
+  // while NEVER overwriting a GitHub Releases dist.zip URL with a legacy r2.dev URL.
   let targetManifest: OtaManifest = manifest;
   if (!manifest.sha256 && 'manifestUrl' in manifest && manifest.manifestUrl) {
     const enriched = await fetchOtaManifest(manifest.manifestUrl);
@@ -496,8 +532,35 @@ export async function downloadOtaBundle(
         ...manifest,
         sha256: enriched.sha256,
         sizeBytes: enriched.sizeBytes ?? manifest.sizeBytes,
-        zipUrl: enriched.zipUrl || manifest.zipUrl,
+        zipUrl: preferGitHubZipUrl(manifest.zipUrl, enriched.zipUrl),
       };
+    }
+  }
+
+  // If a history/older manifest entry still points to r2.dev while GitHub Releases is active,
+  // best-effort look up the matching GitHub Release dist.zip so downloads avoid r2.dev throttling.
+  if (isR2DevUrl(targetManifest.zipUrl) && isGitHubReleaseUrl(OTA_MANIFEST_URL)) {
+    const apiUrl = deriveGitHubReleasesApiUrl(OTA_MANIFEST_URL, OTA_RELEASES_API_URL);
+    if (apiUrl) {
+      try {
+        const payload = await fetchJsonGet(apiUrl, 'download-gh-lookup');
+        const releases = parseGitHubReleases(payload, 20);
+        const match = releases.find((r) => r.version === targetManifest.version);
+        if (match && isGitHubReleaseUrl(match.zipUrl)) {
+          addOtaLog(
+            'info',
+            'download',
+            `Switched v${targetManifest.version} download from r2.dev to GitHub Release`,
+          );
+          targetManifest = {
+            ...targetManifest,
+            zipUrl: preferGitHubZipUrl(targetManifest.zipUrl, match.zipUrl),
+            sizeBytes: targetManifest.sizeBytes ?? match.sizeBytes,
+          };
+        }
+      } catch {
+        // Keep original URL if GitHub API lookup is temporarily unavailable
+      }
     }
   }
 

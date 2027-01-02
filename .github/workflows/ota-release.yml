@@ -1,4 +1,4 @@
-name: Publish OTA Web Bundle (Cloudflare R2 + GitHub Releases)
+name: Publish OTA Web Bundle (GitHub Releases + Optional R2 Backup)
 
 on:
   push:
@@ -37,7 +37,6 @@ permissions:
 
 env:
   R2_BUCKET: ${{ vars.R2_BUCKET || 'ota-releases' }}
-  R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev' }}
 
 jobs:
   publish-ota:
@@ -55,20 +54,23 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Validate Cloudflare R2 Secrets & AWS CLI v2
+      - name: Detect optional Cloudflare R2 backup credentials
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
-            echo "::error::Missing required GitHub Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY"
-            exit 1
+          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "R2_CONFIGURED=true" >> "$GITHUB_ENV"
+            echo "R2_ENDPOINT=https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+            echo "Cloudflare R2 backup enabled (non-blocking)."
+            aws --version || true
+          else
+            echo "R2_CONFIGURED=false" >> "$GITHUB_ENV"
+            echo "Cloudflare R2 secrets not set; publishing to GitHub Releases only."
           fi
-          aws --version
-          echo "R2_ENDPOINT=https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
 
-      - name: Fetch existing R2 & GitHub Releases history & resolve unique SemVer (-bN on collision)
+      - name: Fetch existing GitHub Releases (& optional R2) history & resolve unique SemVer (-bN on collision)
         id: ver
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,26 +81,41 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
-          rm -f /tmp/prev-ota-history.json /tmp/prev-ota-manifest.json
-          aws s3 cp "s3://${R2_BUCKET}/ota-history.json" /tmp/prev-ota-history.json \
-            --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
-          aws s3 cp "s3://${R2_BUCKET}/ota-manifest.json" /tmp/prev-ota-manifest.json \
-            --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
+          rm -f /tmp/gh-ota-history.json /tmp/gh-ota-manifest.json /tmp/r2-ota-history.json /tmp/r2-ota-manifest.json /tmp/prev-ota-history.json
+          gh release download --pattern "ota-history.json" --dir /tmp --clobber >/dev/null 2>&1 || true
+          [ -f /tmp/ota-history.json ] && mv /tmp/ota-history.json /tmp/gh-ota-history.json || true
+          gh release download --pattern "ota-manifest.json" --dir /tmp --clobber >/dev/null 2>&1 || true
+          [ -f /tmp/ota-manifest.json ] && mv /tmp/ota-manifest.json /tmp/gh-ota-manifest.json || true
+
+          if [ "${R2_CONFIGURED:-false}" = "true" ]; then
+            aws s3 cp "s3://${R2_BUCKET}/ota-history.json" /tmp/r2-ota-history.json \
+              --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
+            aws s3 cp "s3://${R2_BUCKET}/ota-manifest.json" /tmp/r2-ota-manifest.json \
+              --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
+          fi
+
+          if [ -s /tmp/gh-ota-history.json ]; then
+            cp /tmp/gh-ota-history.json /tmp/prev-ota-history.json
+          elif [ -s /tmp/r2-ota-history.json ]; then
+            cp /tmp/r2-ota-history.json /tmp/prev-ota-history.json
+          fi
+
           RELEASE_LIST="$(gh release list --limit 100 --json tagName,name 2>/dev/null || echo '[]')"
           export EXISTING_OTA_VERSIONS="$(node --input-type=module -e "
             import fs from 'node:fs';
             import {collectKnownVersions} from './scripts/update-ota-history.mjs';
             const readJson = (p) => { try { return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null; } catch { return null; } };
-            const r2Versions = collectKnownVersions(readJson('/tmp/prev-ota-history.json'), readJson('/tmp/prev-ota-manifest.json'));
+            const ghVersions = collectKnownVersions(readJson('/tmp/gh-ota-history.json'), readJson('/tmp/gh-ota-manifest.json'));
+            const r2Versions = collectKnownVersions(readJson('/tmp/r2-ota-history.json'), readJson('/tmp/r2-ota-manifest.json'));
             const ghList = (() => { try { return JSON.parse(process.argv[1] || '[]'); } catch { return []; } })();
-            const merged = new Set(r2Versions);
+            const merged = new Set([...ghVersions, ...r2Versions]);
             for (const r of ghList) {
               if (r && r.tagName) merged.add(String(r.tagName));
               if (r && r.name) merged.add(String(r.name));
             }
             console.log(JSON.stringify(Array.from(merged)));
           " "$RELEASE_LIST")"
-          echo "Known R2 + GitHub versions: $EXISTING_OTA_VERSIONS"
+          echo "Known GitHub + R2 versions: $EXISTING_OTA_VERSIONS"
           node scripts/extract-changelog.mjs
           RESOLVED_VERSION="$(grep '^version=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           echo "Resolved unique OTA version: $RESOLVED_VERSION"
@@ -112,8 +129,8 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
-          VITE_OTA_MANIFEST_URL: ${{ env.R2_PUBLIC_BASE_URL }}/ota-manifest.json
-          VITE_OTA_HISTORY_URL: ${{ env.R2_PUBLIC_BASE_URL }}/ota-history.json
+          VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
+          VITE_OTA_HISTORY_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-history.json
           VITE_ADMOB_APP_ID: ${{ secrets.VITE_ADMOB_APP_ID || 'ca-app-pub-7522304463981205~6666891094' }}
           VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN: ${{ secrets.VITE_ADMOB_REWARDED_INTERSTITIAL_PVP_COOLDOWN || 'ca-app-pub-7522304463981205/5714928198' }}
           VITE_ADMOB_REWARDED_ID: ${{ secrets.VITE_ADMOB_REWARDED_ID || '' }}
@@ -125,24 +142,25 @@ jobs:
 
       - name: Package dist.zip, validate ota-manifest.json & merge ota-history.json
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
           DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
-          BASE_URL: ${{ env.R2_PUBLIC_BASE_URL }}
+          TAG: ${{ steps.ver.outputs.tag }}
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
           MIN_VERSION: ${{ github.event.inputs.min_supported_version || '' }}
           OVERRIDE_NOTES_TR: ${{ github.event.inputs.notes_tr || '' }}
           OVERRIDE_NOTES_EN: ${{ github.event.inputs.notes_en || '' }}
           AUTO_NOTES_TR: ${{ steps.ver.outputs.notes_tr }}
           AUTO_NOTES_EN: ${{ steps.ver.outputs.notes_en }}
+          RELEASE_BODY: ${{ steps.ver.outputs.release_body }}
         run: |
           rm -rf ota-out && mkdir -p ota-out
           # Exclude non-runtime reference screenshots/files so mobile OTA stays lean
           (cd dist && zip -qr ../ota-out/dist.zip . -x "assets/aistudio/*" "src/assets/*")
           export SHA256="$(sha256sum ota-out/dist.zip | awk '{print $1}')"
           export SIZE_BYTES="$(wc -c < ota-out/dist.zip | tr -d ' ')"
-          export CLEAN_BASE_URL="${BASE_URL%/}"
-          export ZIP_URL="${CLEAN_BASE_URL}/releases/${VERSION}/dist.zip"
+          export ZIP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dist.zip"
           export PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           node -e '
             const fs = require("fs");
@@ -164,7 +182,7 @@ jobs:
             if (!manifest.version || !/^\d+\.\d+\.\d+(-b\d+)?$/.test(manifest.version)) {
               throw new Error("Invalid manifest.version: " + manifest.version);
             }
-            if (!manifest.zipUrl || !manifest.zipUrl.startsWith("https://")) {
+            if (!manifest.zipUrl || !manifest.zipUrl.startsWith("https://github.com/")) {
               throw new Error("Invalid manifest.zipUrl: " + manifest.zipUrl);
             }
             if (!manifest.sha256 || !/^[0-9a-f]{64}$/.test(manifest.sha256)) {
@@ -178,8 +196,77 @@ jobs:
             console.log("Verified ota-manifest.json:\n" + out);
           '
           node scripts/update-ota-history.mjs /tmp/prev-ota-history.json ota-out/ota-manifest.json ota-out/ota-history.json 10
+          # Rewrite legacy r2.dev zipUrls inside ota-history.json to matching GitHub Release dist.zip URLs when available
+          GH_RELEASES_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" 2>/dev/null || echo '[]')"
+          node -e '
+            const fs = require("fs");
+            const hist = JSON.parse(fs.readFileSync("ota-out/ota-history.json", "utf8"));
+            let releases = [];
+            try { releases = JSON.parse(process.argv[1] || "[]"); } catch {}
+            const ghZipByVersion = new Map();
+            for (const rel of Array.isArray(releases) ? releases : []) {
+              if (!rel || rel.draft || rel.prerelease) continue;
+              const asset = (rel.assets || []).find((a) => a && a.name === "dist.zip" && typeof a.browser_download_url === "string" && a.browser_download_url.startsWith("https://github.com/"));
+              if (!asset) continue;
+              const tag = String(rel.tag_name || "");
+              const m = tag.match(/v?(\d+\.\d+\.\d+-b\d+)/i) || tag.match(/v?(\d+\.\d+\.\d+)/i);
+              if (m && !ghZipByVersion.has(m[1])) ghZipByVersion.set(m[1], asset.browser_download_url);
+            }
+            let upgraded = 0;
+            const updated = hist.map((entry) => {
+              const ghUrl = ghZipByVersion.get(entry.version);
+              if (ghUrl && /\.r2\.dev\//i.test(String(entry.zipUrl || ""))) {
+                upgraded++;
+                return { ...entry, zipUrl: ghUrl };
+              }
+              return entry;
+            });
+            fs.writeFileSync("ota-out/ota-history.json", JSON.stringify(updated, null, 2));
+            console.log(`Prepared ota-history.json (${updated.length} entries, ${upgraded} upgraded from r2.dev to GitHub).`);
+          ' "$GH_RELEASES_JSON"
+          printf '%s\n' "$RELEASE_BODY" > ota-out/release-notes.md
 
-      - name: Upload bundle, history & manifest to Cloudflare R2 (AWS CLI v2)
+      - name: Publish GitHub Release (primary, mandatory)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            echo "::error::Missing release tag."
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::GitHub Release tag already exists ($TAG)."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            ota-out/dist.zip \
+            ota-out/ota-manifest.json \
+            ota-out/ota-history.json \
+            --latest \
+            --title "$DISPLAY_VERSION" \
+            --notes-file ota-out/release-notes.md
+          echo "Published primary GitHub Release: $TAG"
+
+      - name: Verify live GitHub Release URLs (200 OK)
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for URL in \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dist.zip" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/ota-history.json" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/ota-manifest.json"; do
+            echo "Verifying $URL ..."
+            curl -fsSLI --retry 3 --retry-delay 2 --max-time 15 "$URL" | grep -i '^HTTP/' | tail -n 1
+          done
+          echo "Verified OTA release ${TAG} live on GitHub Releases."
+
+      - name: Upload backup to Cloudflare R2 (optional, non-blocking)
+        if: env.R2_CONFIGURED == 'true'
+        continue-on-error: true
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -189,67 +276,19 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
           set -euo pipefail
-          # 1. Versioned bundle is immutable and cached aggressively
           aws s3 cp ota-out/dist.zip "s3://${R2_BUCKET}/releases/${VERSION}/dist.zip" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/zip" \
             --cache-control "public, max-age=31536000, immutable" \
             --no-progress
-
-          # 2. History list (last 10 releases with SHA-256) must never be cached stale
           aws s3 cp ota-out/ota-history.json "s3://${R2_BUCKET}/ota-history.json" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/json" \
             --cache-control "no-store" \
             --no-progress
-
-          # 3. Upload latest manifest LAST so clients never see a pointer before its zip & history exist
           aws s3 cp ota-out/ota-manifest.json "s3://${R2_BUCKET}/ota-manifest.json" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/json" \
             --cache-control "no-store" \
             --no-progress
-
-      - name: Verify live Cloudflare R2 URLs (200 OK)
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-          BASE_URL: ${{ env.R2_PUBLIC_BASE_URL }}
-        run: |
-          set -euo pipefail
-          CLEAN_BASE_URL="${BASE_URL%/}"
-          for URL in \
-            "${CLEAN_BASE_URL}/releases/${VERSION}/dist.zip" \
-            "${CLEAN_BASE_URL}/ota-history.json" \
-            "${CLEAN_BASE_URL}/ota-manifest.json"; do
-            echo "Verifying $URL ..."
-            curl -fsSI --retry 3 --retry-delay 2 --max-time 15 "$URL" | head -n 1
-          done
-          echo "Verified OTA v${VERSION} live on ${CLEAN_BASE_URL}"
-
-      - name: Write GitHub Release body
-        env:
-          RELEASE_BODY: ${{ steps.ver.outputs.release_body }}
-        run: printf '%s\n' "$RELEASE_BODY" > ota-out/release-notes.md
-
-      - name: Publish backup GitHub Release (non-blocking)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          DISPLAY_VERSION: ${{ steps.ver.outputs.display_version }}
-        run: |
-          if [ -z "$TAG" ]; then
-            echo "::warning::Missing release tag; skipping backup GitHub Release."
-            exit 0
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::warning::GitHub Release tag already exists ($TAG); skipping backup publish."
-            exit 0
-          fi
-          gh release create "$TAG" \
-            ota-out/dist.zip \
-            ota-out/ota-manifest.json \
-            --latest \
-            --title "$DISPLAY_VERSION" \
-            --notes-file ota-out/release-notes.md
-          echo "Published backup GitHub Release: $TAG"
+          echo "Uploaded optional backup for v${VERSION} to Cloudflare R2."

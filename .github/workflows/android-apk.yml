@@ -65,8 +65,8 @@ jobs:
           VITE_ADMOB_BANNER_ID: ${{ secrets.VITE_ADMOB_BANNER_ID || 'ca-app-pub-7522304463981205/8720365480' }}
           VITE_ADMOB_TESTING: ${{ github.event.inputs.admob_testing || 'true' }}
           VITE_ENABLE_DEBUG_PANEL: ${{ github.event.inputs.VITE_ENABLE_DEBUG_PANEL || 'true' }}
-          VITE_OTA_MANIFEST_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev' }}/ota-manifest.json
-          VITE_OTA_HISTORY_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev' }}/ota-history.json
+          VITE_OTA_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-manifest.json
+          VITE_OTA_HISTORY_URL: https://github.com/${{ github.repository }}/releases/latest/download/ota-history.json
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_RELEASE_DATE: ${{ steps.ver.outputs.release_date }}
         run: |

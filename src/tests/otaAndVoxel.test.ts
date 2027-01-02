@@ -14,11 +14,14 @@ import {
   formatDiagnosticReport,
   formatDisplayVersion,
   formatRelativeReleaseTime,
+  isGitHubReleaseUrl,
+  isR2DevUrl,
   isUpdateAvailable,
   isUpdateMandatory,
   parseGitHubReleases,
   parseOtaHistory,
   parseOtaManifest,
+  preferGitHubZipUrl,
   resolveActiveBundleVersion,
   shouldFallbackToWebFetch,
 } from '../ota/otaLogic';
@@ -265,14 +268,21 @@ describe('OTA version comparison and manifest validation', () => {
     expect(parsed[0].manifestUrl).toContain('ota-manifest.json');
   });
 
-  it('defaults to the Cloudflare R2 ota-releases URLs when env vars are unset', () => {
-    expect(OTA_DEFAULT_BASE_URL).toBe('https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev');
+  it('defaults to public GitHub Releases URLs when env vars are unset', () => {
+    expect(OTA_DEFAULT_BASE_URL).toBe(
+      'https://github.com/amilcakmak/Noob-Ways/releases/latest/download',
+    );
     expect(OTA_DEFAULT_MANIFEST_URL).toBe(`${OTA_DEFAULT_BASE_URL}/ota-manifest.json`);
     expect(OTA_DEFAULT_HISTORY_URL).toBe(`${OTA_DEFAULT_BASE_URL}/ota-history.json`);
     expect(OTA_MANIFEST_URL).toMatch(/^https:\/\//);
   });
 
-  it('derives sibling ota-history.json URLs for R2/custom domains and skips GitHub Releases', () => {
+  it('derives sibling ota-history.json URLs for GitHub Releases, custom domains, and R2 mirrors', () => {
+    expect(
+      deriveOtaHistoryUrl(
+        'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
+      ),
+    ).toBe('https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-history.json');
     expect(deriveOtaHistoryUrl('https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-manifest.json')).toBe(
       'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/ota-history.json',
     );
@@ -280,14 +290,31 @@ describe('OTA version comparison and manifest validation', () => {
       'https://ota.example.com/v1/ota-history.json',
     );
     expect(
-      deriveOtaHistoryUrl('https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json'),
-    ).toBeNull();
-    expect(
       deriveOtaHistoryUrl(
         'https://github.com/amilcakmak/Noob-Ways/releases/latest/download/ota-manifest.json',
         'https://custom.example.com/history.json',
       ),
     ).toBe('https://custom.example.com/history.json');
+  });
+
+  it('prefers GitHub Releases dist.zip over legacy r2.dev URLs when resolving downloads', () => {
+    const ghZip =
+      'https://github.com/amilcakmak/Noob-Ways/releases/download/ota-v1.1.0-b9-2027-01-01/dist.zip';
+    const r2Zip = 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev/releases/1.1.0-b9/dist.zip';
+    const customZip = 'https://ota.example.com/releases/1.1.0-b9/dist.zip';
+
+    expect(isGitHubReleaseUrl(ghZip)).toBe(true);
+    expect(isGitHubReleaseUrl(r2Zip)).toBe(false);
+    expect(isR2DevUrl(r2Zip)).toBe(true);
+    expect(isR2DevUrl(ghZip)).toBe(false);
+
+    // GitHub API entry must NOT be overwritten by older manifest pointing to r2.dev
+    expect(preferGitHubZipUrl(ghZip, r2Zip)).toBe(ghZip);
+    // Older r2.dev entry SHOULD upgrade to GitHub Release URL when available
+    expect(preferGitHubZipUrl(r2Zip, ghZip)).toBe(ghZip);
+    // Non-r2 custom domains continue to win when explicitly enriched
+    expect(preferGitHubZipUrl(ghZip, customZip)).toBe(customZip);
+    expect(preferGitHubZipUrl(ghZip, undefined)).toBe(ghZip);
   });
 
   it('merges, deduplicates, collects versions, and parses R2 ota-history.json (max 10)', () => {

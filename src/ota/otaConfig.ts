@@ -50,7 +50,8 @@ export interface OtaBundleDiagnostics {
 
 const env = import.meta.env ?? {};
 
-export const OTA_DEFAULT_BASE_URL = 'https://pub-b4cdf6543bb54dd5a4088e294d79a3e3.r2.dev';
+export const OTA_DEFAULT_BASE_URL =
+  'https://github.com/amilcakmak/Noob-Ways/releases/latest/download';
 export const OTA_DEFAULT_MANIFEST_URL = `${OTA_DEFAULT_BASE_URL}/ota-manifest.json`;
 export const OTA_DEFAULT_HISTORY_URL = `${OTA_DEFAULT_BASE_URL}/ota-history.json`;
 
@@ -71,22 +72,20 @@ const envHistoryUrl =
   typeof env.VITE_OTA_HISTORY_URL === 'string' ? env.VITE_OTA_HISTORY_URL.trim() : '';
 
 /**
- * URL to ota-manifest.json served over HTTPS from Cloudflare R2.
- * Uses VITE_OTA_MANIFEST_URL when provided; otherwise falls back to the
- * built-in ota-releases r2.dev URL so local Android builds work out of the box.
+ * URL to ota-manifest.json served over HTTPS from GitHub Releases (primary default).
+ * Can be overridden with VITE_OTA_MANIFEST_URL (e.g. for a custom domain or R2 mirror).
  */
 export const OTA_MANIFEST_URL: string = envManifestUrl || OTA_DEFAULT_MANIFEST_URL;
 export const OTA_MANIFEST_SOURCE: 'env' | 'default' = envManifestUrl ? 'env' : 'default';
 
 /**
- * URL to ota-history.json served over HTTPS from Cloudflare R2.
- * When blank, derived alongside OTA_MANIFEST_URL (e.g., same folder -> ota-history.json)
- * or falls back to OTA_DEFAULT_HISTORY_URL.
+ * Optional override URL for ota-history.json (rate-limit-safe release history fallback).
+ * When blank, derived automatically next to OTA_MANIFEST_URL.
  */
 export const OTA_HISTORY_URL: string = envHistoryUrl;
 
 /**
- * Optional override URL for legacy GitHub Releases history API (only used when
+ * Optional override URL for GitHub Releases history API (primary history source when
  * manifestUrl points to github.com/.../releases/...).
  */
 export const OTA_RELEASES_API_URL: string =

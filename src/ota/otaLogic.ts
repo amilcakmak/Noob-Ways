@@ -331,10 +331,38 @@ export function parseGitHubReleases(raw: unknown, limit = 10): OtaReleaseEntry[]
   return entries.slice(0, Math.max(1, limit));
 }
 
+export function isGitHubReleaseUrl(url: string): boolean {
+  return /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//i.test(url?.trim() ?? '');
+}
+
+export function isR2DevUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.hostname.toLowerCase().endsWith('.r2.dev');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Selects the best bundle download URL when merging a release entry with its
+ * per-release `ota-manifest.json`, preferring GitHub Releases `dist.zip` over
+ * legacy `*.r2.dev` URLs to avoid ISP TLS/timeout failures.
+ */
+export function preferGitHubZipUrl(primaryZipUrl: string, enrichedZipUrl?: string): string {
+  const primary = primaryZipUrl?.trim() ?? '';
+  const enriched = enrichedZipUrl?.trim() ?? '';
+  if (!enriched) return primary;
+  if (!primary) return enriched;
+  if (isGitHubReleaseUrl(primary) && isR2DevUrl(enriched)) return primary;
+  if (isR2DevUrl(primary) && isGitHubReleaseUrl(enriched)) return enriched;
+  return enriched;
+}
+
 /**
  * Derives the companion `ota-history.json` URL next to a hosted `ota-manifest.json`
- * (e.g. Cloudflare R2 bucket or custom domain). Returns null for GitHub Release
- * asset URLs which do not serve a sibling history file.
+ * (works for GitHub Releases `releases/latest/download/ota-manifest.json`, custom domains,
+ * and Cloudflare R2 mirrors).
  */
 export function deriveOtaHistoryUrl(
   manifestUrl: string,
@@ -351,7 +379,6 @@ export function deriveOtaHistoryUrl(
   }
   const url = manifestUrl?.trim() ?? '';
   if (!url) return null;
-  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//i.test(url)) return null;
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:') return null;
