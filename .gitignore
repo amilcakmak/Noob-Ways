@@ -6,8 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+.idea/
+.run/
 *.jks
 *.keystore
+**/*.keystore
+**/*.jks
 android/keystore.properties
 ota-out/
 apk-out/
