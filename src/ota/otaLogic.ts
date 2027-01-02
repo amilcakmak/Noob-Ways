@@ -429,6 +429,19 @@ export function appendDiagnosticLog(
 }
 
 /**
+ * Returns true when a native CapacitorHttp failure looks like a transport/TLS/timeout
+ * error that may succeed via Chromium WebView `fetch()`, and false for definitive
+ * HTTP 4xx/5xx server responses or JSON parse failures.
+ */
+export function shouldFallbackToWebFetch(errorMessage: string): boolean {
+  const msg = String(errorMessage ?? '').trim();
+  if (!msg) return false;
+  if (/^HTTP\s+\d{3}\b/i.test(msg)) return false;
+  if (/^Invalid JSON/i.test(msg)) return false;
+  return true;
+}
+
+/**
  * Builds a compact plain-text diagnostic report suitable for sharing or pasting.
  */
 export function formatDiagnosticReport(

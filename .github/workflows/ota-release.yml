@@ -1,4 +1,4 @@
-name: Publish OTA Web Bundle (Cloudflare R2)
+name: Publish OTA Web Bundle (Cloudflare R2 + GitHub Releases)
 
 on:
   push:
@@ -55,7 +55,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Validate Cloudflare R2 Secrets
+      - name: Validate Cloudflare R2 Secrets & AWS CLI v2
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -65,37 +65,25 @@ jobs:
             echo "::error::Missing required GitHub Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY"
             exit 1
           fi
-
-      - name: Install and configure rclone for Cloudflare R2
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          if ! command -v rclone >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq rclone
-          fi
-          mkdir -p ~/.config/rclone
-          cat > ~/.config/rclone/rclone.conf <<EOF
-          [ota]
-          type = s3
-          provider = Cloudflare
-          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
-          access_key_id = ${R2_ACCESS_KEY_ID}
-          secret_access_key = ${R2_SECRET_ACCESS_KEY}
-          acl = private
-          no_check_bucket = true
-          EOF
+          aws --version
+          echo "R2_ENDPOINT=https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
 
       - name: Fetch existing R2 & GitHub Releases history & resolve unique SemVer (-bN on collision)
         id: ver
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
           rm -f /tmp/prev-ota-history.json /tmp/prev-ota-manifest.json
-          rclone copyto "ota:${R2_BUCKET}/ota-history.json" /tmp/prev-ota-history.json >/dev/null 2>&1 || true
-          rclone copyto "ota:${R2_BUCKET}/ota-manifest.json" /tmp/prev-ota-manifest.json >/dev/null 2>&1 || true
+          aws s3 cp "s3://${R2_BUCKET}/ota-history.json" /tmp/prev-ota-history.json \
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
+          aws s3 cp "s3://${R2_BUCKET}/ota-manifest.json" /tmp/prev-ota-manifest.json \
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors >/dev/null 2>&1 || true
           RELEASE_LIST="$(gh release list --limit 100 --json tagName,name 2>/dev/null || echo '[]')"
           export EXISTING_OTA_VERSIONS="$(node --input-type=module -e "
             import fs from 'node:fs';
@@ -191,26 +179,52 @@ jobs:
           '
           node scripts/update-ota-history.mjs /tmp/prev-ota-history.json ota-out/ota-manifest.json ota-out/ota-history.json 10
 
-      - name: Upload bundle, manifest & history to Cloudflare R2
+      - name: Upload bundle, history & manifest to Cloudflare R2 (AWS CLI v2)
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
+          set -euo pipefail
           # 1. Versioned bundle is immutable and cached aggressively
-          rclone copyto ota-out/dist.zip "ota:${R2_BUCKET}/releases/${VERSION}/dist.zip" \
-            --header-upload "Content-Type: application/zip" \
-            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          aws s3 cp ota-out/dist.zip "s3://${R2_BUCKET}/releases/${VERSION}/dist.zip" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type "application/zip" \
+            --cache-control "public, max-age=31536000, immutable" \
+            --no-progress
 
           # 2. History list (last 10 releases with SHA-256) must never be cached stale
-          rclone copyto ota-out/ota-history.json "ota:${R2_BUCKET}/ota-history.json" \
-            --header-upload "Content-Type: application/json" \
-            --header-upload "Cache-Control: no-store"
+          aws s3 cp ota-out/ota-history.json "s3://${R2_BUCKET}/ota-history.json" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type "application/json" \
+            --cache-control "no-store" \
+            --no-progress
 
           # 3. Upload latest manifest LAST so clients never see a pointer before its zip & history exist
-          rclone copyto ota-out/ota-manifest.json "ota:${R2_BUCKET}/ota-manifest.json" \
-            --header-upload "Content-Type: application/json" \
-            --header-upload "Cache-Control: no-store"
+          aws s3 cp ota-out/ota-manifest.json "s3://${R2_BUCKET}/ota-manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type "application/json" \
+            --cache-control "no-store" \
+            --no-progress
 
-          echo "Published OTA v${VERSION} to ${R2_PUBLIC_BASE_URL}"
+      - name: Verify live Cloudflare R2 URLs (200 OK)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          BASE_URL: ${{ env.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          CLEAN_BASE_URL="${BASE_URL%/}"
+          for URL in \
+            "${CLEAN_BASE_URL}/releases/${VERSION}/dist.zip" \
+            "${CLEAN_BASE_URL}/ota-history.json" \
+            "${CLEAN_BASE_URL}/ota-manifest.json"; do
+            echo "Verifying $URL ..."
+            curl -fsSI --retry 3 --retry-delay 2 --max-time 15 "$URL" | head -n 1
+          done
+          echo "Verified OTA v${VERSION} live on ${CLEAN_BASE_URL}"
 
       - name: Write GitHub Release body
         env:

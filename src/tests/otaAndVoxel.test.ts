@@ -20,6 +20,7 @@ import {
   parseOtaHistory,
   parseOtaManifest,
   resolveActiveBundleVersion,
+  shouldFallbackToWebFetch,
 } from '../ota/otaLogic';
 import {
   extractLatestChangelog,
@@ -340,6 +341,16 @@ describe('OTA version comparison and manifest validation', () => {
     expect(resolveActiveBundleVersion('', '1.0', '1.1.0')).toBe('1.1.0');
     expect(resolveActiveBundleVersion('bundle-abc123', 'builtin', '1.1.0')).toBe('1.1.0');
     expect(resolveActiveBundleVersion('bundle-abc123', '1.1.0-b5', '1.1.0')).toBe('1.1.0-b5');
+  });
+
+  it('triggers WebView fetch fallback only on transport/TLS/timeout errors', () => {
+    expect(shouldFallbackToWebFetch('Unable to parse TLS packet header')).toBe(true);
+    expect(shouldFallbackToWebFetch('Request timed out (10000ms)')).toBe(true);
+    expect(shouldFallbackToWebFetch('java.net.SocketTimeoutException')).toBe(true);
+    expect(shouldFallbackToWebFetch('HTTP 404: Not Found')).toBe(false);
+    expect(shouldFallbackToWebFetch('HTTP 500')).toBe(false);
+    expect(shouldFallbackToWebFetch('Invalid JSON response: Unexpected token')).toBe(false);
+    expect(shouldFallbackToWebFetch('')).toBe(false);
   });
 
   it('caps diagnostic log ring buffer and formats shareable plain-text reports', () => {

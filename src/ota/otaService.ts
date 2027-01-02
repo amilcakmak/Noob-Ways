@@ -24,6 +24,7 @@ import {
   parseOtaHistory,
   parseOtaManifest,
   resolveActiveBundleVersion,
+  shouldFallbackToWebFetch,
 } from './otaLogic';
 
 export interface ReadyBundleRecord {
@@ -229,48 +230,13 @@ function summarizeBodySnippet(data: unknown): string {
   }
 }
 
-async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
-  const sep = url.includes('?') ? '&' : '?';
-  const bustedUrl = `${url}${sep}t=${Date.now()}`;
-  const isGitHubApi = /^https:\/\/api\.github\.com\//i.test(url);
-  const acceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
-  const useNativeHttp = isNativeOtaSupported();
-
-  addOtaLog('info', tag, `GET (${useNativeHttp ? 'CapacitorHttp' : 'fetch'}) ${url}`);
-
-  // Use native HTTP on Android/iOS so GitHub Releases 302 redirects to
-  // objects.githubusercontent.com never fail with WebView CORS errors.
-  if (useNativeHttp) {
-    const res = await CapacitorHttp.get({
-      url: bustedUrl,
-      connectTimeout: OTA_REQUEST_TIMEOUT_MS,
-      readTimeout: OTA_REQUEST_TIMEOUT_MS,
-      headers: {
-        'Cache-Control': 'no-cache',
-        Accept: acceptHeader,
-        // GitHub REST API rejects non-browser clients without a User-Agent (HTTP 403)
-        'User-Agent': 'Noobs-Ways-Android-OTA/1.0',
-      },
-    });
-    if (res.status < 200 || res.status >= 300) {
-      const snippet = summarizeBodySnippet(res.data);
-      const msg = snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`;
-      addOtaLog('error', tag, msg);
-      throw new Error(msg);
-    }
-    addOtaLog('info', tag, `HTTP ${res.status} OK`);
-    if (typeof res.data === 'string') {
-      try {
-        return JSON.parse(res.data);
-      } catch (err) {
-        const msg = `Invalid JSON response: ${describeError(err)}`;
-        addOtaLog('error', tag, msg);
-        throw new Error(msg);
-      }
-    }
-    return res.data;
-  }
-
+async function fetchViaWeb(
+  bustedUrl: string,
+  acceptHeader: string,
+  tag: string,
+  isFallback: boolean,
+): Promise<unknown> {
+  const label = isFallback ? 'fetch-fallback' : 'fetch';
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), OTA_REQUEST_TIMEOUT_MS);
   try {
@@ -282,19 +248,19 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
     });
     if (!res.ok) {
       const msg = `HTTP ${res.status}`;
-      addOtaLog('error', tag, msg);
+      addOtaLog('error', tag, `${label} ${msg}`);
       throw new Error(msg);
     }
-    addOtaLog('info', tag, `HTTP ${res.status} OK`);
+    addOtaLog('info', tag, `${label} HTTP ${res.status} OK`);
     return await res.json();
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       const msg = `Request timed out (${OTA_REQUEST_TIMEOUT_MS}ms)`;
-      addOtaLog('error', tag, msg);
+      addOtaLog('error', tag, `${label} ${msg}`);
       throw new Error(msg);
     }
     const rawMsg = describeError(err);
-    if (/failed to fetch/i.test(rawMsg)) {
+    if (!isFallback && /failed to fetch/i.test(rawMsg)) {
       const corsMsg = `${rawMsg} (web CORS blocked — check R2 CORS Policy / Access-Control-Allow-Origin)`;
       addOtaLog('warn', tag, corsMsg);
       throw new Error(corsMsg);
@@ -302,6 +268,76 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
     throw err;
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+function appendR2NetworkHint(url: string, msg: string): string {
+  if (/\.r2\.dev\b/i.test(url) && /tls|ssl|time\s*out|abort|failed to fetch|reset|connection/i.test(msg)) {
+    return `${msg} (r2.dev may be blocked/throttled by ISP — custom domain recommended)`;
+  }
+  return msg;
+}
+
+async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
+  const sep = url.includes('?') ? '&' : '?';
+  const bustedUrl = `${url}${sep}t=${Date.now()}`;
+  const isGitHubApi = /^https:\/\/api\.github\.com\//i.test(url);
+  const acceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
+  const useNativeHttp = isNativeOtaSupported();
+
+  addOtaLog('info', tag, `GET (${useNativeHttp ? 'CapacitorHttp' : 'fetch'}) ${url}`);
+
+  // Use native HTTP first on Android/iOS (bypasses CORS), then automatically fall back
+  // to Chromium WebView fetch() on transport/TLS/timeout failures (Conscrypt quirks).
+  if (useNativeHttp) {
+    try {
+      const res = await CapacitorHttp.get({
+        url: bustedUrl,
+        connectTimeout: OTA_REQUEST_TIMEOUT_MS,
+        readTimeout: OTA_REQUEST_TIMEOUT_MS,
+        headers: {
+          'Cache-Control': 'no-cache',
+          Accept: acceptHeader,
+          // GitHub REST API rejects non-browser clients without a User-Agent (HTTP 403)
+          'User-Agent': 'Noobs-Ways-Android-OTA/1.0',
+        },
+      });
+      if (res.status < 200 || res.status >= 300) {
+        const snippet = summarizeBodySnippet(res.data);
+        const msg = snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`;
+        addOtaLog('error', tag, msg);
+        throw new Error(msg);
+      }
+      addOtaLog('info', tag, `HTTP ${res.status} OK`);
+      if (typeof res.data === 'string') {
+        try {
+          return JSON.parse(res.data);
+        } catch (err) {
+          const msg = `Invalid JSON response: ${describeError(err)}`;
+          addOtaLog('error', tag, msg);
+          throw new Error(msg);
+        }
+      }
+      return res.data;
+    } catch (err) {
+      const nativeMsg = describeError(err);
+      if (!shouldFallbackToWebFetch(nativeMsg)) {
+        throw err;
+      }
+      addOtaLog('warn', tag, `CapacitorHttp failed (${nativeMsg}); retrying via WebView fetch`);
+      try {
+        return await fetchViaWeb(bustedUrl, acceptHeader, tag, true);
+      } catch (webErr) {
+        const webMsg = describeError(webErr);
+        throw new Error(appendR2NetworkHint(url, `${nativeMsg} | fetch: ${webMsg}`));
+      }
+    }
+  }
+
+  try {
+    return await fetchViaWeb(bustedUrl, acceptHeader, tag, false);
+  } catch (err) {
+    throw new Error(appendR2NetworkHint(url, describeError(err)));
   }
 }
 
