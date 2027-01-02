@@ -60,7 +60,12 @@ function emitLogListeners(): void {
   }
 }
 
-export function addOtaLog(level: OtaLogLevel, tag: string, message: string): void {
+export function addOtaLog(
+  level: OtaLogLevel,
+  tag: string,
+  message: string,
+  opts?: {consoleOnlyWarn?: boolean},
+): void {
   const now = new Date();
   const timestamp = now.toTimeString().slice(0, 8);
   const entry: OtaDiagnosticLog = {
@@ -73,8 +78,8 @@ export function addOtaLog(level: OtaLogLevel, tag: string, message: string): voi
   diagnosticLogs = appendDiagnosticLog(diagnosticLogs, entry, OTA_MAX_DIAGNOSTIC_LOGS);
 
   const line = `[NoobsWays OTA] [${tag}] ${message}`;
-  if (level === 'error') console.error(line);
-  else if (level === 'warn') console.warn(line);
+  if (level === 'error' && !opts?.consoleOnlyWarn) console.error(line);
+  else if (level === 'error' || level === 'warn') console.warn(line);
   else console.log(line);
 
   emitLogListeners();
@@ -230,25 +235,26 @@ function summarizeBodySnippet(data: unknown): string {
   }
 }
 
-async function fetchViaWeb(
+async function fetchViaWebOnce(
   bustedUrl: string,
-  acceptHeader: string,
+  acceptHeader: string | undefined,
   tag: string,
-  isFallback: boolean,
+  label: string,
 ): Promise<unknown> {
-  const label = isFallback ? 'fetch-fallback' : 'fetch';
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), OTA_REQUEST_TIMEOUT_MS);
   try {
+    // Omit custom headers & cache directives for public R2/HTTPS URLs so the browser
+    // sends a simple CORS GET with zero OPTIONS preflight round-trip (the `?t=` query
+    // parameter already busts caches).
     const res = await fetch(bustedUrl, {
       method: 'GET',
-      cache: 'no-store',
-      headers: {Accept: acceptHeader},
+      ...(acceptHeader ? {headers: {Accept: acceptHeader}} : {}),
       signal: controller.signal,
     });
     if (!res.ok) {
       const msg = `HTTP ${res.status}`;
-      addOtaLog('error', tag, `${label} ${msg}`);
+      addOtaLog('error', tag, `${label} ${msg}`, {consoleOnlyWarn: !isNativeOtaSupported()});
       throw new Error(msg);
     }
     addOtaLog('info', tag, `${label} HTTP ${res.status} OK`);
@@ -256,19 +262,47 @@ async function fetchViaWeb(
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       const msg = `Request timed out (${OTA_REQUEST_TIMEOUT_MS}ms)`;
-      addOtaLog('error', tag, `${label} ${msg}`);
+      addOtaLog('error', tag, `${label} ${msg}`, {consoleOnlyWarn: !isNativeOtaSupported()});
       throw new Error(msg);
-    }
-    const rawMsg = describeError(err);
-    if (!isFallback && /failed to fetch/i.test(rawMsg)) {
-      const corsMsg = `${rawMsg} (web CORS blocked — check R2 CORS Policy / Access-Control-Allow-Origin)`;
-      addOtaLog('warn', tag, corsMsg);
-      throw new Error(corsMsg);
     }
     throw err;
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function fetchViaWeb(
+  bustedUrl: string,
+  acceptHeader: string | undefined,
+  tag: string,
+  isFallback: boolean,
+): Promise<unknown> {
+  const label = isFallback ? 'fetch-fallback' : 'fetch';
+  const maxAttempts = 2;
+  let lastErr: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fetchViaWebOnce(bustedUrl, acceptHeader, tag, attempt > 1 ? `${label}-retry` : label);
+    } catch (err) {
+      lastErr = err;
+      const msg = describeError(err);
+      if (attempt < maxAttempts && shouldFallbackToWebFetch(msg)) {
+        addOtaLog('warn', tag, `${label} attempt ${attempt} failed (${msg}); retrying once`);
+        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        continue;
+      }
+      break;
+    }
+  }
+
+  const rawMsg = describeError(lastErr);
+  if (!isFallback && /failed to fetch/i.test(rawMsg)) {
+    const netMsg = `${rawMsg} (network/CORS blocked or r2.dev unreachable from this browser)`;
+    addOtaLog('warn', tag, netMsg);
+    throw new Error(netMsg);
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(rawMsg);
 }
 
 function appendR2NetworkHint(url: string, msg: string): string {
@@ -282,7 +316,8 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
   const sep = url.includes('?') ? '&' : '?';
   const bustedUrl = `${url}${sep}t=${Date.now()}`;
   const isGitHubApi = /^https:\/\/api\.github\.com\//i.test(url);
-  const acceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
+  const nativeAcceptHeader = isGitHubApi ? 'application/vnd.github+json' : 'application/json';
+  const webAcceptHeader = isGitHubApi ? 'application/vnd.github+json' : undefined;
   const useNativeHttp = isNativeOtaSupported();
 
   addOtaLog('info', tag, `GET (${useNativeHttp ? 'CapacitorHttp' : 'fetch'}) ${url}`);
@@ -297,7 +332,7 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
         readTimeout: OTA_REQUEST_TIMEOUT_MS,
         headers: {
           'Cache-Control': 'no-cache',
-          Accept: acceptHeader,
+          Accept: nativeAcceptHeader,
           // GitHub REST API rejects non-browser clients without a User-Agent (HTTP 403)
           'User-Agent': 'Noobs-Ways-Android-OTA/1.0',
         },
@@ -326,7 +361,7 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
       }
       addOtaLog('warn', tag, `CapacitorHttp failed (${nativeMsg}); retrying via WebView fetch`);
       try {
-        return await fetchViaWeb(bustedUrl, acceptHeader, tag, true);
+        return await fetchViaWeb(bustedUrl, webAcceptHeader, tag, true);
       } catch (webErr) {
         const webMsg = describeError(webErr);
         throw new Error(appendR2NetworkHint(url, `${nativeMsg} | fetch: ${webMsg}`));
@@ -335,7 +370,7 @@ async function fetchJsonGet(url: string, tag: string): Promise<unknown> {
   }
 
   try {
-    return await fetchViaWeb(bustedUrl, acceptHeader, tag, false);
+    return await fetchViaWeb(bustedUrl, webAcceptHeader, tag, false);
   } catch (err) {
     throw new Error(appendR2NetworkHint(url, describeError(err)));
   }
@@ -365,7 +400,7 @@ export async function fetchOtaManifestResult(
     return {manifest: parsed, error: null};
   } catch (err) {
     const msg = describeError(err);
-    addOtaLog('error', 'manifest', `Failed: ${msg}`);
+    addOtaLog('error', 'manifest', `Failed: ${msg}`, {consoleOnlyWarn: !isNativeOtaSupported()});
     return {manifest: null, error: msg};
   }
 }
